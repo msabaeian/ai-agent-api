@@ -46,8 +46,10 @@ type Session struct {
 	PermissionProfile string
 	PolicyVersion     string
 	BrowserEnabled    bool
-	Blocked           bool
-	BlockedReason     string
+	// Effort is the reasoning effort level, or "" for the CLI default.
+	Effort        string
+	Blocked       bool
+	BlockedReason string
 	// ReportedCostUSD is the last cost total the CLI reported for the native
 	// session (used when the CLI reports cumulative cost).
 	ReportedCostUSD *float64
@@ -169,9 +171,9 @@ func (s *Store) CreateSessionWithJob(ctx context.Context, sess Session, job Job,
 		return Accepted{}, err
 	}
 	now := s.ts()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, provider, native_session_id, native_state, model, project, working_directory, permission_profile, policy_version, browser_enabled, created_at, updated_at)
-		VALUES (?, ?, ?, 'reserved', ?, ?, ?, ?, ?, ?, ?, ?)`,
-		sess.ID, sess.Provider, sess.NativeSessionID, sess.Model, sess.Project, sess.WorkingDirectory, sess.PermissionProfile, sess.PolicyVersion, boolInt(sess.BrowserEnabled), now, now); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, provider, native_session_id, native_state, model, project, working_directory, permission_profile, policy_version, browser_enabled, effort, created_at, updated_at)
+		VALUES (?, ?, ?, 'reserved', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		sess.ID, sess.Provider, nullString(sess.NativeSessionID), sess.Model, sess.Project, sess.WorkingDirectory, sess.PermissionProfile, sess.PolicyVersion, boolInt(sess.BrowserEnabled), nullString(sess.Effort), now, now); err != nil {
 		return Accepted{}, err
 	}
 	job.SessionID = sess.ID
@@ -238,7 +240,7 @@ func (s *Store) AddJob(ctx context.Context, sessionID string, job Job, idem *Ide
 	return Accepted{SessionID: sessionID, JobID: job.ID, Status: StatusQueued}, nil
 }
 
-const sessionCols = `id, provider, COALESCE(native_session_id, ''), native_state, model, project, working_directory, permission_profile, policy_version, browser_enabled, blocked, COALESCE(blocked_reason, ''), reported_cost_usd, created_at, updated_at`
+const sessionCols = `id, provider, COALESCE(native_session_id, ''), native_state, model, project, working_directory, permission_profile, policy_version, browser_enabled, COALESCE(effort, ''), blocked, COALESCE(blocked_reason, ''), reported_cost_usd, created_at, updated_at`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -248,7 +250,7 @@ func scanSession(r scanner) (*Session, error) {
 	var created, updated string
 	var cost sql.NullFloat64
 	err := r.Scan(&se.ID, &se.Provider, &se.NativeSessionID, &se.NativeState, &se.Model, &se.Project, &se.WorkingDirectory,
-		&se.PermissionProfile, &se.PolicyVersion, &browser, &blocked, &se.BlockedReason, &cost, &created, &updated)
+		&se.PermissionProfile, &se.PolicyVersion, &browser, &se.Effort, &blocked, &se.BlockedReason, &cost, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -509,13 +511,14 @@ func (s *Store) RecoverInterrupted(ctx context.Context) (int, error) {
 	return int(n), tx.Commit()
 }
 
-// ResolveSession unblocks a session. With newNativeID set the session forgets
-// its unconfirmed native ID and starts a fresh native session on the next job.
-func (s *Store) ResolveSession(ctx context.Context, id, newNativeID string) error {
+// ResolveSession unblocks a session. With resetNative the session forgets its
+// native ID and starts a fresh native session on the next job: newNativeID is
+// the reserved ID, or "" when the provider assigns one itself.
+func (s *Store) ResolveSession(ctx context.Context, id string, resetNative bool, newNativeID string) error {
 	var res sql.Result
 	var err error
-	if newNativeID != "" {
-		res, err = s.db.ExecContext(ctx, `UPDATE sessions SET blocked = 0, blocked_reason = NULL, native_session_id = ?, native_state = 'reserved', reported_cost_usd = NULL, updated_at = ? WHERE id = ?`, newNativeID, s.ts(), id)
+	if resetNative {
+		res, err = s.db.ExecContext(ctx, `UPDATE sessions SET blocked = 0, blocked_reason = NULL, native_session_id = ?, native_state = 'reserved', reported_cost_usd = NULL, updated_at = ? WHERE id = ?`, nullString(newNativeID), s.ts(), id)
 	} else {
 		res, err = s.db.ExecContext(ctx, `UPDATE sessions SET blocked = 0, blocked_reason = NULL, updated_at = ? WHERE id = ?`, s.ts(), id)
 	}

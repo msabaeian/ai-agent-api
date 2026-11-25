@@ -268,6 +268,29 @@ func TestBrowserProfilePassesChrome(t *testing.T) {
 	}
 }
 
+func TestEffortFlag(t *testing.T) {
+	req := agent.ExecutionRequest{NativeSessionID: "abc", Model: "sonnet", MaxTurns: 5, Effort: "xhigh"}
+	opt := ArgOptions{PermissionMode: "dontAsk", SettingsPath: "/s.json"}
+	args, _ := BuildArgs(req, opt)
+	if got := strings.Join(args, " "); !strings.Contains(got, "--effort xhigh") {
+		t.Fatalf("args: %s", got)
+	}
+	req.Effort = "--bad"
+	if _, err := BuildArgs(req, opt); err == nil {
+		t.Fatal("flag-like effort accepted")
+	}
+	p, cfg := newProvider(t, testutil.Options{})
+	r := request(cfg, "hi")
+	r.Effort = "max"
+	if res, _ := p.Execute(context.Background(), r, nil); res.Failed() || !strings.Contains(res.Answer, "effort=max") {
+		t.Fatalf("%+v", res)
+	}
+	r.Effort = "ultra"
+	if res, _ := p.Execute(context.Background(), r, nil); res.ErrorCode != agent.ErrModelUnavailable {
+		t.Fatalf("unknown effort: %+v", res)
+	}
+}
+
 func TestBrowserPromptOnlyForBrowserJobs(t *testing.T) {
 	req := agent.ExecutionRequest{NativeSessionID: "abc", Model: "sonnet", MaxTurns: 5}
 	opt := ArgOptions{PermissionMode: "dontAsk", SettingsPath: "/s.json", UseNoChromeFlag: true, BrowserPrompt: "close tabs"}

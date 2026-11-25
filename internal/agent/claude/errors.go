@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/msabawellis/go-ai-agent/internal/agent"
+	"github.com/msabawellis/go-ai-agent/internal/agent/cliutil"
 )
 
 // classify maps CLI evidence to a normalized error code. It only returns a
@@ -41,11 +42,4 @@ func classify(subtype string, texts ...string) string {
 	return agent.ErrProcessFailed
 }
 
-// truncate bounds diagnostic text stored with a failed job.
-func truncate(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "…"
-}
+func truncate(s string, n int) string { return cliutil.Truncate(s, n) }

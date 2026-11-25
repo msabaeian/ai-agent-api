@@ -1,17 +1,14 @@
 // Package claude implements the Claude Code CLI provider.
 //
-// UNVERIFIED FLAGS: the flags below were written from the plan and the
-// public CLI docs, not checked against a real installation. Run
-// `agent-server check-cli` on the target machine before relying on them:
-//
 // Flag status, checked on macOS with Claude Code 2.1.325 (real runs):
 //
 //	confirmed: -p, --session-id, --resume, --model, --output-format
 //	stream-json, --verbose, --max-turns (works but is not listed in --help),
 //	--permission-mode dontAsk, --settings, --no-chrome
 //	--setting-sources, --strict-mcp-config, --tools, --chrome
-//	listed in --help, not yet exercised by the adapter on a real install:
-//	--append-system-prompt; --bare needs ANTHROPIC_API_KEY
+//	documented (code.claude.com CLI reference), not yet exercised by the
+//	adapter on a real install: --append-system-prompt, --effort
+//	(low|medium|high|xhigh|max); --bare needs ANTHROPIC_API_KEY
 //
 // Run `agent-server check-cli` after every CLI update.
 package claude
@@ -35,6 +32,9 @@ type ArgOptions struct {
 	Tools           []string
 	// BrowserPrompt is appended to the system prompt of browser jobs.
 	BrowserPrompt string
+	// Effort reports that effort levels are configured, so --effort may be
+	// passed (the value comes from the request).
+	Effort bool
 }
 
 // RequiredFlags lists flags every run passes. check-cli verifies each
@@ -72,6 +72,9 @@ func FlagsInUse(opt ArgOptions, browserProfiles bool) []string {
 	if len(opt.Tools) > 0 {
 		f = append(f, "--tools")
 	}
+	if opt.Effort {
+		f = append(f, "--effort")
+	}
 	return f
 }
 
@@ -104,6 +107,12 @@ func BuildArgs(req agent.ExecutionRequest, opt ArgOptions) ([]string, error) {
 		"--permission-mode", opt.PermissionMode,
 		"--settings", opt.SettingsPath,
 	)
+	if req.Effort != "" {
+		if !safeValue(req.Effort) || strings.ContainsAny(req.Effort, " ,") {
+			return nil, errors.New("unsafe effort value")
+		}
+		args = append(args, "--effort", req.Effort)
+	}
 	if opt.SettingSources != "" {
 		args = append(args, "--setting-sources", opt.SettingSources)
 	}

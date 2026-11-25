@@ -7,7 +7,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 GOFILES = $(shell git ls-files '*.go' 2>/dev/null || find . -name '*.go' -not -path './bin/*')
 
-.PHONY: install install-service dev build fake-claude test test-short lint fmt clean help
+.PHONY: install install-service dev build fake-claude fake-opencode test test-short lint fmt clean help
 
 help: ## Show targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  make %-16s %s\n", $$1, $$2}'
@@ -19,6 +19,10 @@ build: ## Build bin/agent-server (no host changes)
 fake-claude: ## Build the fake Claude CLI used by tests and FAKE_CLAUDE=1 dev mode
 	mkdir -p bin
 	CGO_ENABLED=0 go build -trimpath -o bin/fakeclaude ./tests/fixtures/fakeclaude
+
+fake-opencode: ## Build the fake opencode CLI used by tests
+	mkdir -p bin
+	CGO_ENABLED=0 go build -trimpath -o bin/fakeopencode ./tests/fixtures/fakeopencode
 
 install: build ## Install the binary to $(PREFIX)/bin (never touches config or secrets)
 	./scripts/install.sh "$(BIN)" "$(DESTDIR)$(PREFIX)"

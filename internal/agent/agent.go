@@ -11,7 +11,10 @@ import (
 	"time"
 )
 
-// Provider executes prompts through one agent CLI.
+// Provider executes prompts through one agent CLI. Each CLI adapter lives in
+// its own package under internal/agent (claude, opencode) and implements
+// this interface; the scheduler, worker and API only use this interface and
+// the provider-neutral request and result types below.
 type Provider interface {
 	Name() string
 	Capabilities() Capabilities
@@ -54,6 +57,8 @@ type ExecutionRequest struct {
 	BrowserEnabled    bool          `json:"browser_enabled"`
 	Timeout           time.Duration `json:"timeout"`
 	MaxTurns          int           `json:"max_turns"`
+	// Effort is the reasoning effort level, or "" for the CLI default.
+	Effort string `json:"effort,omitempty"`
 	// RawOutputPath, when set, asks the provider to save bounded raw output
 	// to this file with owner-only permissions.
 	RawOutputPath string `json:"raw_output_path,omitempty"`

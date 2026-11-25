@@ -18,7 +18,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/msabawellis/go-ai-agent/internal/agent/claude"
 	"github.com/msabawellis/go-ai-agent/internal/auth"
 	"github.com/msabawellis/go-ai-agent/internal/config"
 	"github.com/msabawellis/go-ai-agent/internal/httpx"
@@ -245,10 +244,7 @@ func validatePrompt(p string) *apiError {
 
 // providerAvailable checks that a provider is enabled and healthy.
 func (s *Server) providerAvailable(ctx context.Context, name string) *apiError {
-	if name != claude.Name {
-		return badRequest("UNKNOWN_PROVIDER", "unknown provider")
-	}
-	if !*s.cfg.Providers.Claude.Enabled {
+	if !s.cfg.ProviderEnabled(name) {
 		return &apiError{http.StatusServiceUnavailable, "PROVIDER_UNAVAILABLE", "provider is disabled"}
 	}
 	hctx, cancel := context.WithTimeout(ctx, 20*time.Second)

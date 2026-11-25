@@ -7,7 +7,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/msabawellis/go-ai-agent/internal/agent/claude"
 	"github.com/msabawellis/go-ai-agent/internal/httpx"
 	"github.com/msabawellis/go-ai-agent/internal/job"
 	"github.com/msabawellis/go-ai-agent/internal/storage"
@@ -19,8 +18,11 @@ type CreateSessionRequest struct {
 	Model             string `json:"model"`
 	Project           string `json:"project"`
 	PermissionProfile string `json:"permission_profile"`
-	Prompt            string `json:"prompt"`
-	TimeoutSeconds    *int   `json:"timeout_seconds"`
+	// Effort is the reasoning effort level (see GET /providers for the
+	// values each provider accepts). Empty uses the provider default.
+	Effort         string `json:"effort,omitempty"`
+	Prompt         string `json:"prompt"`
+	TimeoutSeconds *int   `json:"timeout_seconds"`
 }
 
 // MessageRequest is the body of POST /sessions/{id}/messages.
@@ -46,6 +48,7 @@ type SessionResponse struct {
 	Project           string    `json:"project"`
 	PermissionProfile string    `json:"permission_profile"`
 	BrowserEnabled    bool      `json:"browser_enabled"`
+	Effort            *string   `json:"effort"`
 	NativeSession     string    `json:"native_session"`
 	Blocked           bool      `json:"blocked"`
 	BlockedReason     *string   `json:"blocked_reason"`
@@ -104,8 +107,16 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 	if req.Provider == "" {
 		req.Provider = s.cfg.Defaults.Provider
 	}
+	view, ok := s.cfg.Provider(req.Provider)
+	if !ok {
+		writeErr(w, badRequest("UNKNOWN_PROVIDER", "unknown or disabled provider"))
+		return
+	}
 	if req.Model == "" {
-		req.Model = s.cfg.Providers.Claude.DefaultModel
+		req.Model = view.DefaultModel
+	}
+	if req.Effort == "" {
+		req.Effort = view.DefaultEffort
 	}
 	if req.Project == "" {
 		req.Project = s.cfg.Defaults.Project
@@ -126,12 +137,12 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, e)
 		return
 	}
-	if req.Provider != claude.Name {
-		writeErr(w, badRequest("UNKNOWN_PROVIDER", "unknown provider"))
+	if !contains(view.Models, req.Model) {
+		writeErr(w, badRequest("UNKNOWN_MODEL", "model is not allowed for this provider"))
 		return
 	}
-	if !contains(s.cfg.Providers.Claude.AllowedModels, req.Model) {
-		writeErr(w, badRequest("UNKNOWN_MODEL", "model is not allowed for this provider"))
+	if req.Effort != "" && !contains(view.EffortLevels, req.Effort) {
+		writeErr(w, badRequest("UNKNOWN_EFFORT", "effort level is not allowed for this provider"))
 		return
 	}
 	workdir, ok := s.cfg.Projects[req.Project]
@@ -144,7 +155,11 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, badRequest("UNKNOWN_PERMISSION_PROFILE", "unknown or missing permission profile"))
 		return
 	}
-	if prof.Browser && !s.cfg.Providers.Claude.BrowserEnabled {
+	if prof.PolicyFile(req.Provider) == "" {
+		writeErr(w, badRequest("PROFILE_NOT_SUPPORTED", "permission profile is not configured for this provider"))
+		return
+	}
+	if prof.Browser && !view.Browser {
 		writeErr(w, badRequest("BROWSER_DISABLED", "browser execution is disabled on this server"))
 		return
 	}
@@ -153,16 +168,22 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Claude takes a server-chosen native ID; opencode reports its own.
+	nativeID := ""
+	if view.PresetSessionID {
+		nativeID = uuid.NewString()
+	}
 	sess := storage.Session{
 		ID:                uuid.NewString(),
 		Provider:          req.Provider,
-		NativeSessionID:   uuid.NewString(),
+		NativeSessionID:   nativeID,
 		Model:             req.Model,
 		Project:           req.Project,
 		WorkingDirectory:  workdir,
 		PermissionProfile: req.PermissionProfile,
-		PolicyVersion:     job.PolicyVersion(s.cfg, req.PermissionProfile),
+		PolicyVersion:     job.PolicyVersion(s.cfg, req.Provider, req.PermissionProfile),
 		BrowserEnabled:    prof.Browser,
+		Effort:            req.Effort,
 	}
 	j := storage.Job{ID: uuid.NewString(), Prompt: req.Prompt, TimeoutSeconds: timeout}
 	var idem *storage.Idempotency
@@ -282,6 +303,10 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 		reason := se.BlockedReason
 		resp.BlockedReason = &reason
 	}
+	if se.Effort != "" {
+		effort := se.Effort
+		resp.Effort = &effort
+	}
 	httpx.WriteJSON(w, http.StatusOK, resp)
 }
 
@@ -358,25 +383,37 @@ func (s *Server) cancelJob(w http.ResponseWriter, r *http.Request) {
 
 // ProviderInfo is one entry of GET /providers.
 type ProviderInfo struct {
-	Name         string   `json:"name"`
-	DefaultModel string   `json:"default_model"`
-	Models       []string `json:"models"`
-	Capabilities struct {
+	Name          string   `json:"name"`
+	DefaultModel  string   `json:"default_model"`
+	Models        []string `json:"models"`
+	EffortLevels  []string `json:"effort_levels"`
+	DefaultEffort *string  `json:"default_effort"`
+	Capabilities  struct {
 		Resume         bool `json:"resume"`
 		ModelSelection bool `json:"model_selection"`
 		BrowserControl bool `json:"browser_control"`
 		UsageReporting bool `json:"usage_reporting"`
+		Effort         bool `json:"effort"`
 	} `json:"capabilities"`
 }
 
 func (s *Server) providers(w http.ResponseWriter, _ *http.Request) {
 	out := []ProviderInfo{}
-	if *s.cfg.Providers.Claude.Enabled {
-		p := ProviderInfo{Name: claude.Name, DefaultModel: s.cfg.Providers.Claude.DefaultModel, Models: s.cfg.Providers.Claude.AllowedModels}
+	for _, name := range s.cfg.ProviderNames() {
+		v, _ := s.cfg.Provider(name)
+		p := ProviderInfo{Name: name, DefaultModel: v.DefaultModel, Models: v.Models, EffortLevels: v.EffortLevels}
+		if p.EffortLevels == nil {
+			p.EffortLevels = []string{}
+		}
+		if v.DefaultEffort != "" {
+			d := v.DefaultEffort
+			p.DefaultEffort = &d
+		}
 		p.Capabilities.Resume = true
 		p.Capabilities.ModelSelection = true
-		p.Capabilities.BrowserControl = s.cfg.Providers.Claude.BrowserEnabled
+		p.Capabilities.BrowserControl = v.Browser
 		p.Capabilities.UsageReporting = true
+		p.Capabilities.Effort = len(v.EffortLevels) > 0
 		out = append(out, p)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"providers": out})
@@ -388,6 +425,8 @@ type ProfileInfo struct {
 	Browser   bool   `json:"browser"`
 	Available bool   `json:"available"`
 	Default   bool   `json:"default"`
+	// Providers lists the enabled providers this profile can run with.
+	Providers []string `json:"providers"`
 }
 
 func (s *Server) profiles(w http.ResponseWriter, _ *http.Request) {
@@ -395,7 +434,15 @@ func (s *Server) profiles(w http.ResponseWriter, _ *http.Request) {
 	out := []ProfileInfo{}
 	for _, name := range s.cfg.ProfileNames() {
 		p := s.cfg.PermissionProfiles[name]
-		out = append(out, ProfileInfo{Name: name, Browser: p.Browser, Available: !p.Browser || s.cfg.Providers.Claude.BrowserEnabled, Default: name == def})
+		info := ProfileInfo{Name: name, Browser: p.Browser, Default: name == def, Providers: []string{}}
+		for _, prov := range s.cfg.ProviderNames() {
+			v, _ := s.cfg.Provider(prov)
+			if p.PolicyFile(prov) != "" && (!p.Browser || v.Browser) {
+				info.Providers = append(info.Providers, prov)
+			}
+		}
+		info.Available = len(info.Providers) > 0
+		out = append(out, info)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"permission_profiles": out, "projects": s.cfg.ProjectNames()})
 }
@@ -407,15 +454,18 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	checks := map[string]string{"database": "ok", "provider.claude": "ok"}
+	checks := map[string]string{"database": "ok"}
 	ok := true
 	if err := s.store.Ping(ctx); err != nil {
 		checks["database"] = "unavailable"
 		ok = false
 	}
-	if err := s.exec.Health(ctx, claude.Name); err != nil {
-		checks["provider.claude"] = "unavailable"
-		ok = false
+	for _, name := range s.cfg.ProviderNames() {
+		checks["provider."+name] = "ok"
+		if err := s.exec.Health(ctx, name); err != nil {
+			checks["provider."+name] = "unavailable"
+			ok = false
+		}
 	}
 	status := http.StatusOK
 	state := "ready"

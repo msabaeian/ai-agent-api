@@ -72,19 +72,31 @@ providers:
     disable_auto_memory: true
     # Browser jobs close the Chrome tabs they used when they finish.
     browser_close_tabs: true
+    effort_levels: [low, medium, high, xhigh, max]
+  # Second provider. Set enabled: true after installing opencode and logging
+  # in (opencode auth login); use models listed by \`opencode models\`.
+  opencode:
+    enabled: false
+    executable: opencode
+    default_model: anthropic/claude-sonnet-5-5
+    allowed_models: [anthropic/claude-sonnet-5-5, anthropic/claude-opus-5-5]
+    browser_enabled: false
 projects:
   general: $WORKSPACE
 permission_profiles:
   readonly:
     settings: $ROOT/configs/permissions/readonly.json
+    opencode_config: $ROOT/configs/opencode/readonly.json
     browser: false
     tools: [Read, Glob, Grep]
   development:
     settings: $ROOT/configs/permissions/development.json
+    opencode_config: $ROOT/configs/opencode/development.json
     browser: false
     tools: [Read, Glob, Grep, Edit, Write, Bash]
   browser:
     settings: $ROOT/configs/permissions/browser.json
+    opencode_config: $ROOT/configs/opencode/browser.json
     browser: true
 defaults:
   project: general

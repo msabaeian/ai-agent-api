@@ -11,10 +11,10 @@ install -d "$PREFIX/bin"
 install -m 0755 "$BIN" "$PREFIX/bin/agent-server"
 
 SHARE="$PREFIX/share/agent-server"
-install -d "$SHARE/permissions"
+install -d "$SHARE/permissions" "$SHARE/opencode"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # Reference copies only; existing files are left untouched.
-for f in configs/config.example.yaml configs/permissions/*.json; do
+for f in configs/config.example.yaml configs/permissions/*.json configs/opencode/*.json; do
   dest="$SHARE/${f#configs/}"
   [[ -e "$dest" ]] || install -m 0644 "$ROOT/$f" "$dest"
 done

@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/msabawellis/go-ai-agent/internal/agent/claude"
+	"github.com/msabawellis/go-ai-agent/internal/agent/opencode"
 	"github.com/msabawellis/go-ai-agent/internal/app"
 	"github.com/msabawellis/go-ai-agent/internal/auth"
 	"github.com/msabawellis/go-ai-agent/internal/config"
@@ -27,13 +28,13 @@ import (
 
 var version = "dev"
 
-const usage = `agent-server - REST service that runs agent CLIs (Claude Code in V1)
+const usage = `agent-server - REST service that runs agent CLIs (Claude Code and opencode)
 
 Usage:
   agent-server serve      [--config FILE]   run the HTTP API (and scheduler)
   agent-server worker     [--config FILE]   run the execution worker on the IPC socket
   agent-server check-config [--config FILE] validate configuration and exit
-  agent-server check-cli  [--config FILE]   verify the installed claude CLI supports the flags used
+  agent-server check-cli  [--config FILE]   verify the installed agent CLIs support the flags used
   agent-server bans list|remove <ip>|clear [--config FILE]
   agent-server sessions blocked [--config FILE]
   agent-server sessions resolve <session-id> [--new-native] [--config FILE]
@@ -202,10 +203,28 @@ func openStore(c common) (*storage.Store, error) {
 func checkCLI(out io.Writer, cfg *config.Config) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
+	var problems []string
+	if *cfg.Providers.Claude.Enabled {
+		if err := checkClaude(ctx, out, cfg); err != nil {
+			problems = append(problems, err.Error())
+		}
+	}
+	if *cfg.Providers.Opencode.Enabled {
+		if err := checkOpencode(ctx, out, cfg); err != nil {
+			problems = append(problems, err.Error())
+		}
+	}
+	if len(problems) > 0 {
+		return errors.New(strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+func checkClaude(ctx context.Context, out io.Writer, cfg *config.Config) error {
 	browser := false
 	var tools []string
 	for _, prof := range cfg.PermissionProfiles {
-		browser = browser || (prof.Browser && cfg.Providers.Claude.BrowserEnabled)
+		browser = browser || (prof.Browser && prof.Settings != "" && cfg.Providers.Claude.BrowserEnabled)
 		if len(prof.Tools) > 0 {
 			tools = prof.Tools
 		}
@@ -227,7 +246,27 @@ func checkCLI(out io.Writer, cfg *config.Config) error {
 	if len(r.MissingRequired) > 0 || len(r.MissingOptional) > 0 {
 		return errors.New("installed claude CLI may be incompatible with this configuration")
 	}
-	fmt.Fprintln(out, "all flags used by the adapter appear in --help")
+	fmt.Fprintln(out, "claude: all flags used by the adapter appear in --help")
+	return nil
+}
+
+func checkOpencode(ctx context.Context, out io.Writer, cfg *config.Config) error {
+	oc := cfg.Providers.Opencode
+	r, err := opencode.CheckCLI(ctx, oc.Executable, opencode.FlagsInUse(opencode.OptionsFromConfig(oc), len(oc.EffortLevels) > 0))
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "opencode: %s\nversion: %s\n", r.Executable, r.Version)
+	for _, f := range r.MissingOptional {
+		fmt.Fprintf(out, "missing: configured flag %s not found in opencode help\n", f)
+	}
+	for _, f := range r.MissingRequired {
+		fmt.Fprintf(out, "missing: %s not found in opencode run --help\n", f)
+	}
+	if len(r.MissingRequired) > 0 || len(r.MissingOptional) > 0 {
+		return errors.New("installed opencode CLI may be incompatible with this configuration")
+	}
+	fmt.Fprintln(out, "opencode: all flags used by the adapter appear in its help")
 	return nil
 }
 
@@ -328,13 +367,24 @@ func sessions(out io.Writer, c common, pos, raw []string) error {
 		}
 		nativeID := ""
 		if newNative {
-			nativeID = uuid.NewString()
+			sess, err := store.GetSession(ctx, args[1])
+			if err != nil {
+				return err
+			}
+			// Claude takes a server-chosen ID; opencode assigns its own.
+			cfg, err := config.Load(c.config)
+			if err != nil {
+				return err
+			}
+			if v, ok := cfg.Provider(sess.Provider); !ok || v.PresetSessionID {
+				nativeID = uuid.NewString()
+			}
 		}
-		if err := store.ResolveSession(ctx, args[1], nativeID); err != nil {
+		if err := store.ResolveSession(ctx, args[1], newNative, nativeID); err != nil {
 			return err
 		}
 		if newNative {
-			fmt.Fprintln(out, "session unblocked; the next job starts a fresh native Claude session (earlier history is not carried over)")
+			fmt.Fprintln(out, "session unblocked; the next job starts a fresh native session (earlier history is not carried over)")
 		} else {
 			fmt.Fprintln(out, "session unblocked; queued jobs will resume the existing native session")
 		}

@@ -2,10 +2,11 @@ openapi: 3.1.0
 info:
   title: Go Agent Server API
   version: 1.0.0
-  summary: Run the Claude Code CLI through a small, private REST API.
+  summary: Run the Claude Code or opencode CLI through a small, private REST API.
   description: |
-    The Go agent server runs prompts through the Claude Code CLI installed on
-    the host (Ubuntu Desktop or macOS) and lets you collect the answer later.
+    The Go agent server runs prompts through an agent CLI installed on the
+    host (Ubuntu Desktop or macOS): Claude Code, or opencode when the server
+    enables it. You collect the answer later.
 
     **How it works, in plain words**
 
@@ -15,8 +16,8 @@ info:
        terminal (`completed`, `failed`, `cancelled`, `timed_out` or
        `interrupted`).
     3. Read the answer from `GET /jobs/{id}/result`.
-    4. Send follow-ups with `POST /sessions/{id}/messages`. Claude resumes the
-       same native session, so it remembers the earlier conversation.
+    4. Send follow-ups with `POST /sessions/{id}/messages`. The agent resumes
+       the same native session, so it remembers the earlier conversation.
 
     Jobs keep running if your HTTP client disconnects. Only one job per
     session runs at a time, in the order you sent them.
@@ -59,6 +60,11 @@ paths:
         session's provider, model, project and permission profile cannot be
         changed later.
 
+        `provider` picks the agent CLI: `claude` (Claude Code) or `opencode`
+        when the server enables it. `effort` sets how much reasoning the
+        model does for every job in the session; the accepted values per
+        provider are listed by GET /providers.
+
         Send an `Idempotency-Key` header to make retries safe: the same key
         with the same body returns the original IDs, and the same key with a
         different body returns 409. Keys are kept for 24 hours by default.
@@ -88,6 +94,24 @@ paths:
                   permission_profile: browser
                   prompt: Read the status on my dashboard.
                   timeout_seconds: 3600
+              effort:
+                summary: Hard problem with high effort
+                value:
+                  provider: claude
+                  model: opus
+                  project: general
+                  permission_profile: development
+                  effort: high
+                  prompt: Find why the integration tests are flaky and fix it.
+              opencode:
+                summary: Same kind of question through opencode
+                value:
+                  provider: opencode
+                  model: anthropic/claude-sonnet-5-5
+                  project: general
+                  permission_profile: readonly
+                  effort: low
+                  prompt: Summarize the README in three bullet points.
               minimal:
                 summary: Only a prompt; everything else uses defaults
                 value:
@@ -367,7 +391,10 @@ paths:
       tags: [Discovery]
       operationId: listProviders
       summary: List enabled agent providers and their models
-      description: Shows which providers are enabled (only `claude` in V1), the models clients may pick, and what each provider supports.
+      description: |
+        Shows which providers are enabled (`claude`, and `opencode` when
+        configured), the models clients may pick, the effort levels each one
+        accepts, and what each provider supports.
       responses:
         '200':
           description: Enabled providers.
@@ -385,7 +412,15 @@ paths:
                   - name: claude
                     default_model: sonnet
                     models: [opus, sonnet, haiku]
-                    capabilities: { resume: true, model_selection: true, browser_control: true, usage_reporting: true }
+                    effort_levels: [low, medium, high, xhigh, max]
+                    default_effort: null
+                    capabilities: { resume: true, model_selection: true, browser_control: true, usage_reporting: true, effort: true }
+                  - name: opencode
+                    default_model: anthropic/claude-sonnet-5-5
+                    models: [anthropic/claude-sonnet-5-5, openai/gpt-5]
+                    effort_levels: [low, medium, high, max]
+                    default_effort: null
+                    capabilities: { resume: true, model_selection: true, browser_control: false, usage_reporting: true, effort: true }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
@@ -416,8 +451,8 @@ paths:
                     items: { type: string }
               example:
                 permission_profiles:
-                  - { name: browser, browser: true, available: true, default: false }
-                  - { name: development, browser: false, available: true, default: false }
+                  - { name: browser, browser: true, available: true, default: false, providers: [claude] }
+                  - { name: development, browser: false, available: true, default: false, providers: [claude, opencode] }
                   - { name: readonly, browser: false, available: true, default: true }
                 projects: [backend, general]
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -447,7 +482,7 @@ paths:
       tags: [Health]
       operationId: ready
       summary: Readiness check (authenticated)
-      description: Checks the database and that the Claude CLI (or the execution worker) responds. Returns 503 if either is unavailable.
+      description: Checks the database and that every enabled agent CLI (or the execution worker) responds. Returns 503 if any is unavailable.
       responses:
         '200':
           description: Ready to accept work.
@@ -504,12 +539,26 @@ components:
       properties:
         provider:
           type: string
-          description: Agent provider. Only `claude` in V1. Defaults to the server default.
+          enum: [claude, opencode]
+          description: Agent provider. `opencode` works only when the server enables it. Defaults to the server default (usually `claude`).
           example: claude
         model:
           type: string
-          description: Model alias allowed by the server (see GET /providers). Defaults to the provider's default model.
+          description: |
+            Model allowed by the server for this provider (see GET /providers).
+            Claude uses aliases such as `sonnet`; opencode uses
+            `provider/model` such as `anthropic/claude-sonnet-5-5`. Defaults
+            to the provider's default model.
           example: sonnet
+        effort:
+          type: string
+          description: |
+            How hard the model thinks. Claude accepts `low`, `medium`,
+            `high`, `xhigh` and `max` (each model supports a subset); opencode
+            passes the value as its provider-specific variant. Omit it to use
+            the server or model default. It applies to every job in the
+            session. GET /providers lists the allowed values.
+          example: high
         project:
           type: string
           description: Project name configured on the server (see GET /permission-profiles). Selects the workspace directory.
@@ -566,7 +615,7 @@ components:
 
     Session:
       type: object
-      required: [session_id, provider, model, project, permission_profile, browser_enabled, native_session, blocked, created_at, updated_at]
+      required: [session_id, provider, model, project, permission_profile, browser_enabled, effort, native_session, blocked, created_at, updated_at]
       properties:
         session_id: { type: string, format: uuid }
         provider: { type: string }
@@ -574,10 +623,13 @@ components:
         project: { type: string }
         permission_profile: { type: string }
         browser_enabled: { type: boolean }
+        effort:
+          type: [string, 'null']
+          description: The effort level chosen at creation, or null for the default.
         native_session:
           type: string
           enum: [reserved, confirmed]
-          description: '`confirmed` once Claude reported the session, so follow-ups can resume it.'
+          description: '`confirmed` once the agent CLI reported its session, so follow-ups can resume it.'
         blocked:
           type: boolean
           description: True when an operator must resolve the session before more jobs run.
@@ -639,17 +691,24 @@ components:
         output_tokens: { type: [integer, 'null'] }
         cost_usd:
           type: [number, 'null']
-          description: This job's cost in USD. The CLI reports a running total per session; the server stores the difference from the previous job.
+          description: This job's cost in USD. Claude reports a running total per session, so the server stores the difference from the previous job; opencode reports each run's cost directly.
 
     Provider:
       type: object
-      required: [name, default_model, models, capabilities]
+      required: [name, default_model, models, effort_levels, default_effort, capabilities]
       properties:
         name: { type: string }
         default_model: { type: string }
         models:
           type: array
           items: { type: string }
+        effort_levels:
+          type: array
+          items: { type: string }
+          description: Values accepted for `effort`. Empty when the provider does not support effort.
+        default_effort:
+          type: [string, 'null']
+          description: Effort used when a request omits it; null means the CLI/model default.
         capabilities:
           type: object
           properties:
@@ -657,19 +716,24 @@ components:
             model_selection: { type: boolean }
             browser_control: { type: boolean }
             usage_reporting: { type: boolean }
+            effort: { type: boolean }
 
     PermissionProfile:
       type: object
-      required: [name, browser, available, default]
+      required: [name, browser, available, default, providers]
       properties:
         name: { type: string }
         browser:
           type: boolean
-          description: Whether jobs with this profile use the Claude in Chrome extension.
+          description: Whether jobs with this profile control a browser (Claude in Chrome for claude, a browser MCP server for opencode).
         available:
           type: boolean
-          description: False when the profile needs the browser but browser execution is disabled on the server.
+          description: False when no enabled provider can run the profile (for example the browser is disabled).
         default: { type: boolean }
+        providers:
+          type: array
+          items: { type: string }
+          description: Enabled providers this profile can be used with.
 
     Readiness:
       type: object
@@ -695,8 +759,9 @@ components:
     BadRequest:
       description: |
         Invalid input. Codes: INVALID_REQUEST, INVALID_PROMPT, INVALID_TIMEOUT,
-        INVALID_IDEMPOTENCY_KEY, UNKNOWN_PROVIDER, UNKNOWN_MODEL,
-        UNKNOWN_PROJECT, UNKNOWN_PERMISSION_PROFILE, BROWSER_DISABLED.
+        INVALID_IDEMPOTENCY_KEY, UNKNOWN_PROVIDER, UNKNOWN_MODEL, UNKNOWN_EFFORT,
+        UNKNOWN_PROJECT, UNKNOWN_PERMISSION_PROFILE, PROFILE_NOT_SUPPORTED,
+        BROWSER_DISABLED.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }

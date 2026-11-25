@@ -14,6 +14,7 @@ import (
 
 	"github.com/msabawellis/go-ai-agent/internal/agent"
 	"github.com/msabawellis/go-ai-agent/internal/agent/claude"
+	"github.com/msabawellis/go-ai-agent/internal/agent/opencode"
 	"github.com/msabawellis/go-ai-agent/internal/api"
 	"github.com/msabawellis/go-ai-agent/internal/auth"
 	"github.com/msabawellis/go-ai-agent/internal/config"
@@ -39,6 +40,11 @@ func NewProviderRegistry(cfg *config.Config, procs *process.Registry) (*agent.Re
 	reg := agent.NewRegistry()
 	if *cfg.Providers.Claude.Enabled {
 		if err := reg.Register(claude.New(cfg, procs)); err != nil {
+			return nil, err
+		}
+	}
+	if *cfg.Providers.Opencode.Enabled {
+		if err := reg.Register(opencode.New(cfg, procs)); err != nil {
 			return nil, err
 		}
 	}

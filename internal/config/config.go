@@ -7,6 +7,7 @@ package config
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -89,7 +90,59 @@ type WorkersConfig struct {
 
 // ProvidersConfig holds per-provider settings.
 type ProvidersConfig struct {
-	Claude ClaudeConfig `yaml:"claude"`
+	Claude   ClaudeConfig   `yaml:"claude"`
+	Opencode OpencodeConfig `yaml:"opencode"`
+}
+
+// Provider names.
+const (
+	ProviderClaude   = "claude"
+	ProviderOpencode = "opencode"
+)
+
+// DefaultEffortLevels are the effort values Claude Code accepts with
+// --effort (low, medium, high, xhigh, max). Models support a subset.
+var DefaultEffortLevels = []string{"low", "medium", "high", "xhigh", "max"}
+
+// OpencodeConfig configures the opencode CLI adapter (`opencode run`).
+type OpencodeConfig struct {
+	Enabled *bool `yaml:"enabled"`
+	// Executable is the opencode binary (name in PATH or a path).
+	Executable string `yaml:"executable"`
+	// DefaultModel and AllowedModels use opencode's provider/model form,
+	// for example anthropic/claude-sonnet-5-5.
+	DefaultModel  string   `yaml:"default_model"`
+	AllowedModels []string `yaml:"allowed_models"`
+	// Agent is the opencode agent passed with --agent. Default build.
+	Agent string `yaml:"agent"`
+	// MaxSteps caps the agent's tool-use iterations (agent "steps" option).
+	MaxSteps       int   `yaml:"max_steps"`
+	MaxOutputBytes int64 `yaml:"max_output_bytes"`
+	MaxLineBytes   int64 `yaml:"max_line_bytes"`
+	MaxStderrBytes int64 `yaml:"max_stderr_bytes"`
+	// BrowserEnabled allows browser profiles. opencode drives a browser
+	// through an MCP server (for example Playwright MCP) that the profile's
+	// opencode_config defines.
+	BrowserEnabled bool     `yaml:"browser_enabled"`
+	ExtraEnv       []string `yaml:"extra_env"`
+	// HealthCheckTimeout bounds `opencode --version` in readiness checks.
+	HealthCheckTimeout Duration `yaml:"health_check_timeout"`
+	// EffortLevels are passed through as --variant (provider-specific
+	// reasoning effort). Empty disables effort for opencode.
+	EffortLevels  []string `yaml:"effort_levels"`
+	DefaultEffort string   `yaml:"default_effort"`
+	// Standalone passes --standalone so each run uses a private server that
+	// ends with the process (opencode 2.x). Set false for 1.x.
+	Standalone *bool `yaml:"standalone"`
+	// IsolateUserConfig points XDG_CONFIG_HOME at an empty server-owned
+	// directory (opencode-config-home under workers.state_dir, or next to
+	// the database) so the account's global opencode config (plugins, MCP
+	// servers, permissions) does not apply to server runs. Logins live in
+	// the data directory and still work. Default true.
+	IsolateUserConfig *bool `yaml:"isolate_user_config"`
+	// PromptVia is how the prompt reaches the CLI: stdin (default) or
+	// argument (passed after --).
+	PromptVia string `yaml:"prompt_via"`
 }
 
 // ClaudeConfig configures the Claude Code CLI adapter.
@@ -133,17 +186,27 @@ type ClaudeConfig struct {
 	// BrowserSystemPrompt is appended (--append-system-prompt) to browser
 	// jobs. Unset uses the built-in instruction; "" disables it.
 	BrowserSystemPrompt *string `yaml:"browser_system_prompt"`
+	// EffortLevels are the values clients may pass as effort; each is sent
+	// as --effort. Empty disables effort. Default: low, medium, high, xhigh, max.
+	EffortLevels []string `yaml:"effort_levels"`
+	// DefaultEffort applies when a client omits effort. "" leaves the CLI
+	// and model default in place.
+	DefaultEffort string `yaml:"default_effort"`
 	// CostReporting says how the CLI reports total_cost_usd: "cumulative"
 	// (running total for the native session; observed on CLI 2.1.x) or
 	// "per_turn". Per-job cost is derived accordingly.
 	CostReporting string `yaml:"cost_reporting"`
 }
 
-// PermissionProfile maps a safe client-facing name to a server-owned
-// Claude settings file.
+// PermissionProfile maps a safe client-facing name to server-owned policy
+// files: a Claude settings file and/or an opencode config fragment. A
+// profile is usable only with the providers it has a file for.
 type PermissionProfile struct {
 	Settings string `yaml:"settings"`
-	Browser  bool   `yaml:"browser"`
+	// OpencodeConfig is a JSON file merged into opencode's configuration
+	// for this profile (permission rules, MCP servers such as a browser).
+	OpencodeConfig string `yaml:"opencode_config"`
+	Browser        bool   `yaml:"browser"`
 	// Tools, when set, is passed as --tools to limit the built-in tools the
 	// agent can see at all (stronger than allow/deny rules).
 	Tools []string `yaml:"tools"`
@@ -344,6 +407,49 @@ func (c *Config) applyDefaults() {
 	if cl.CostReporting == "" {
 		cl.CostReporting = "cumulative"
 	}
+	if cl.EffortLevels == nil {
+		cl.EffortLevels = append([]string{}, DefaultEffortLevels...)
+	}
+	oc := &c.Providers.Opencode
+	if oc.Enabled == nil {
+		f := false
+		oc.Enabled = &f
+	}
+	if oc.Executable == "" {
+		oc.Executable = "opencode"
+	}
+	if oc.Agent == "" {
+		oc.Agent = "build"
+	}
+	if oc.MaxSteps == 0 {
+		oc.MaxSteps = 100
+	}
+	if oc.MaxOutputBytes == 0 {
+		oc.MaxOutputBytes = 10 << 20
+	}
+	if oc.MaxLineBytes == 0 {
+		oc.MaxLineBytes = 4 << 20
+	}
+	if oc.MaxStderrBytes == 0 {
+		oc.MaxStderrBytes = 256 << 10
+	}
+	if oc.HealthCheckTimeout == 0 {
+		oc.HealthCheckTimeout = Duration(15 * time.Second)
+	}
+	if oc.EffortLevels == nil {
+		oc.EffortLevels = []string{"low", "medium", "high", "max"}
+	}
+	if oc.Standalone == nil {
+		t := true
+		oc.Standalone = &t
+	}
+	if oc.IsolateUserConfig == nil {
+		t := true
+		oc.IsolateUserConfig = &t
+	}
+	if oc.PromptVia == "" {
+		oc.PromptVia = "stdin"
+	}
 	if c.Defaults.Provider == "" {
 		c.Defaults.Provider = "claude"
 	}
@@ -374,14 +480,17 @@ func (c *Config) resolvePaths(base string) error {
 	c.Storage.RawOutputDir = resolve(base, c.Storage.RawOutputDir)
 	c.Auth.TokenFile = resolve(base, c.Auth.TokenFile)
 	// The executable may be a bare name looked up in PATH at execution time.
-	if strings.ContainsRune(c.Providers.Claude.Executable, os.PathSeparator) || strings.HasPrefix(c.Providers.Claude.Executable, "~/") {
-		c.Providers.Claude.Executable = resolve(base, c.Providers.Claude.Executable)
+	for _, exe := range []*string{&c.Providers.Claude.Executable, &c.Providers.Opencode.Executable} {
+		if strings.ContainsRune(*exe, os.PathSeparator) || strings.HasPrefix(*exe, "~/") {
+			*exe = resolve(base, *exe)
+		}
 	}
 	for name, p := range c.Projects {
 		c.Projects[name] = resolve(base, p)
 	}
 	for name, prof := range c.PermissionProfiles {
 		prof.Settings = resolve(base, prof.Settings)
+		prof.OpencodeConfig = resolve(base, prof.OpencodeConfig)
 		c.PermissionProfiles[name] = prof
 	}
 	return nil
@@ -484,6 +593,37 @@ func (c *Config) Validate() error {
 		if cl.CostReporting != "cumulative" && cl.CostReporting != "per_turn" {
 			add("providers.claude.cost_reporting must be cumulative or per_turn")
 		}
+		checkEffort("providers.claude", cl.EffortLevels, cl.DefaultEffort, add)
+	}
+	oc := c.Providers.Opencode
+	if *oc.Enabled {
+		if len(oc.AllowedModels) == 0 {
+			add("providers.opencode.allowed_models must not be empty")
+		}
+		if !contains(oc.AllowedModels, oc.DefaultModel) {
+			add("providers.opencode.default_model %q is not in allowed_models", oc.DefaultModel)
+		}
+		for _, m := range oc.AllowedModels {
+			if !validModelPath(m) {
+				add("providers.opencode.allowed_models: %q is not a safe provider/model identifier", m)
+			}
+		}
+		if !validIdentifier(oc.Agent) {
+			add("providers.opencode.agent is invalid")
+		}
+		if oc.MaxSteps < 1 {
+			add("providers.opencode.max_steps must be >= 1")
+		}
+		if oc.MaxOutputBytes < 4096 || oc.MaxLineBytes < 1024 || oc.MaxLineBytes > oc.MaxOutputBytes {
+			add("providers.opencode output caps are invalid")
+		}
+		if oc.PromptVia != "stdin" && oc.PromptVia != "argument" {
+			add("providers.opencode.prompt_via must be stdin or argument")
+		}
+		checkEffort("providers.opencode", oc.EffortLevels, oc.DefaultEffort, add)
+	}
+	if !*cl.Enabled && !*oc.Enabled {
+		add("at least one provider must be enabled")
 	}
 
 	if len(c.Projects) == 0 {
@@ -509,12 +649,19 @@ func (c *Config) Validate() error {
 			add("permission_profiles: %q is not a valid identifier", name)
 			continue
 		}
-		if prof.Settings == "" {
-			add("permission_profiles.%s.settings is required", name)
+		if prof.Settings == "" && prof.OpencodeConfig == "" {
+			add("permission_profiles.%s needs settings (Claude) or opencode_config (opencode)", name)
 			continue
 		}
-		if st, err := os.Stat(prof.Settings); err != nil || !st.Mode().IsRegular() {
-			add("permission_profiles.%s.settings must be an existing file", name)
+		if prof.Settings != "" {
+			if st, err := os.Stat(prof.Settings); err != nil || !st.Mode().IsRegular() {
+				add("permission_profiles.%s.settings must be an existing file", name)
+			}
+		}
+		if prof.OpencodeConfig != "" {
+			if err := checkJSONObject(prof.OpencodeConfig, prof.Browser); err != nil {
+				add("permission_profiles.%s.opencode_config: %v", name, err)
+			}
 		}
 		for _, tool := range prof.Tools {
 			if !validToolName(tool) {
@@ -534,8 +681,8 @@ func (c *Config) Validate() error {
 			add("defaults.permission_profile %q is not a configured profile", c.Defaults.PermissionProfile)
 		}
 	}
-	if c.Defaults.Provider != "claude" {
-		add("defaults.provider must be claude in V1")
+	if !c.ProviderEnabled(c.Defaults.Provider) {
+		add("defaults.provider %q is not an enabled provider", c.Defaults.Provider)
 	}
 	if c.Storage.SaveRawOutput && c.Storage.RawOutputDir == "" {
 		add("storage.raw_output_dir is required when save_raw_output is true")
@@ -560,6 +707,127 @@ func CanonicalDir(p string) (string, error) {
 		return "", errors.New("not a directory")
 	}
 	return real, nil
+}
+
+func checkEffort(prefix string, levels []string, def string, add func(string, ...any)) {
+	for _, l := range levels {
+		if !validIdentifier(l) {
+			add("%s.effort_levels: %q is not a safe identifier", prefix, l)
+		}
+	}
+	if def != "" && !contains(levels, def) {
+		add("%s.default_effort %q is not in effort_levels", prefix, def)
+	}
+}
+
+// checkJSONObject verifies an opencode config fragment. A browser profile
+// must define at least one MCP server: opencode reaches a browser only
+// through one (for example Playwright MCP).
+func checkJSONObject(path string, browser bool) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return errors.New("must be an existing file")
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		return errors.New("must contain a JSON object")
+	}
+	if browser {
+		if mcp, _ := m["mcp"].(map[string]any); len(mcp) == 0 {
+			return errors.New("a browser profile must define a browser MCP server under \"mcp\"")
+		}
+	}
+	return nil
+}
+
+// validModelPath accepts provider/model identifiers: parts of letters,
+// digits, ".", "_", "-" and ":" separated by single "/".
+func validModelPath(s string) bool {
+	if s == "" || len(s) > 128 {
+		return false
+	}
+	for _, part := range strings.Split(s, "/") {
+		if part == "" || part[0] == '-' {
+			return false
+		}
+		for _, r := range part {
+			switch {
+			case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '-', r == ':':
+			default:
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// ProviderView is the provider-neutral view of one provider's settings,
+// used by the API and scheduler without importing provider packages.
+type ProviderView struct {
+	Name          string
+	Executable    string
+	DefaultModel  string
+	Models        []string
+	EffortLevels  []string
+	DefaultEffort string
+	Browser       bool
+	MaxTurns      int
+	// CumulativeCost reports that the CLI's cost is a running session total.
+	CumulativeCost bool
+	// PresetSessionID means the server chooses the native session ID up
+	// front (Claude --session-id); otherwise the CLI reports it.
+	PresetSessionID bool
+}
+
+// ProviderEnabled reports whether a provider name is known and enabled.
+func (c *Config) ProviderEnabled(name string) bool {
+	_, ok := c.Provider(name)
+	return ok
+}
+
+// Provider returns the view of an enabled provider.
+func (c *Config) Provider(name string) (ProviderView, bool) {
+	switch name {
+	case ProviderClaude:
+		cl := c.Providers.Claude
+		if cl.Enabled == nil || !*cl.Enabled {
+			return ProviderView{}, false
+		}
+		return ProviderView{Name: name, Executable: cl.Executable, DefaultModel: cl.DefaultModel, Models: cl.AllowedModels,
+			EffortLevels: cl.EffortLevels, DefaultEffort: cl.DefaultEffort, Browser: cl.BrowserEnabled, MaxTurns: cl.MaxTurns,
+			CumulativeCost: cl.CostReporting == "cumulative", PresetSessionID: true}, true
+	case ProviderOpencode:
+		oc := c.Providers.Opencode
+		if oc.Enabled == nil || !*oc.Enabled {
+			return ProviderView{}, false
+		}
+		return ProviderView{Name: name, Executable: oc.Executable, DefaultModel: oc.DefaultModel, Models: oc.AllowedModels,
+			EffortLevels: oc.EffortLevels, DefaultEffort: oc.DefaultEffort, Browser: oc.BrowserEnabled, MaxTurns: oc.MaxSteps}, true
+	}
+	return ProviderView{}, false
+}
+
+// ProviderNames returns enabled provider names in a stable order.
+func (c *Config) ProviderNames() []string {
+	var out []string
+	for _, n := range []string{ProviderClaude, ProviderOpencode} {
+		if c.ProviderEnabled(n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// PolicyFile returns the profile's policy file for a provider, or "" when
+// the profile is not usable with it.
+func (p PermissionProfile) PolicyFile(provider string) string {
+	switch provider {
+	case ProviderClaude:
+		return p.Settings
+	case ProviderOpencode:
+		return p.OpencodeConfig
+	}
+	return ""
 }
 
 // ProjectNames returns sorted project names.

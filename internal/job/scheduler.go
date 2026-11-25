@@ -200,6 +200,7 @@ func (s *Scheduler) run(ctx context.Context, job *storage.Job, sess *storage.Ses
 	tctx, cancelT := context.WithTimeoutCause(ctx, timeout, errTimeout)
 	defer cancelT()
 
+	view, _ := s.cfg.Provider(sess.Provider) // a disabled provider fails in the executor
 	confirmed := sess.NativeState == storage.NativeConfirmed
 	var confirmMu sync.Mutex
 	obs := agent.ObserverFunc(func(nativeID string) error {
@@ -227,7 +228,8 @@ func (s *Scheduler) run(ctx context.Context, job *storage.Job, sess *storage.Ses
 		Resume:            sess.NativeState == storage.NativeConfirmed,
 		BrowserEnabled:    sess.BrowserEnabled,
 		Timeout:           timeout,
-		MaxTurns:          s.cfg.Providers.Claude.MaxTurns,
+		MaxTurns:          view.MaxTurns,
+		Effort:            sess.Effort,
 	}
 	if s.cfg.Storage.SaveRawOutput {
 		req.RawOutputPath = filepath.Join(s.cfg.Storage.RawOutputDir, job.ID+".jsonl")
@@ -241,7 +243,7 @@ func (s *Scheduler) run(ctx context.Context, job *storage.Job, sess *storage.Ses
 		// Fail closed when a profile was removed after the session started.
 		res = agent.ExecutionResult{ErrorCode: agent.ErrProfileRevoked, ErrorMessage: "permission profile is no longer configured"}
 	} else {
-		if v := PolicyVersion(s.cfg, sess.PermissionProfile); v != sess.PolicyVersion {
+		if v := PolicyVersion(s.cfg, sess.Provider, sess.PermissionProfile); v != sess.PolicyVersion {
 			log.Warn("permission profile changed since session creation; using current policy", "profile", sess.PermissionProfile)
 		}
 		var err error
@@ -253,7 +255,7 @@ func (s *Scheduler) run(ctx context.Context, job *storage.Job, sess *storage.Ses
 	}
 
 	f := classify(res, context.Cause(tctx))
-	if res.CostUSD != nil && s.cfg.Providers.Claude.CostReporting == "cumulative" {
+	if res.CostUSD != nil && view.CumulativeCost {
 		f.CostUSD, f.SessionReportedCostUSD = perJobCost(*res.CostUSD, sess.ReportedCostUSD)
 	}
 	confirmMu.Lock()
@@ -339,12 +341,12 @@ func perJobCost(total float64, previous *float64) (job *float64, sessionTotal *f
 
 // PolicyVersion fingerprints a profile's settings file so sessions record
 // which policy they were created under.
-func PolicyVersion(cfg *config.Config, profile string) string {
+func PolicyVersion(cfg *config.Config, provider, profile string) string {
 	p, ok := cfg.PermissionProfiles[profile]
 	if !ok {
 		return ""
 	}
-	v, err := fileDigest(p.Settings)
+	v, err := fileDigest(p.PolicyFile(provider))
 	if err != nil {
 		return "unreadable"
 	}

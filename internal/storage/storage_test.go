@@ -38,7 +38,7 @@ func TestMigrationsIdempotent(t *testing.T) {
 			t.Fatal(err)
 		}
 		v, _ := s.SchemaVersion(ctx)
-		if v != 2 {
+		if v != 3 {
 			t.Fatalf("version %d", v)
 		}
 		_ = s.Close()
@@ -242,7 +242,7 @@ func TestRecoverInterruptedBlocksSession(t *testing.T) {
 	if _, err := s.AddJob(ctx, sess.ID, newJob(), nil, 10); !errors.Is(err, ErrSessionBlocked) {
 		t.Fatal("blocked session accepted new job")
 	}
-	if err := s.ResolveSession(ctx, sess.ID, ""); err != nil {
+	if err := s.ResolveSession(ctx, sess.ID, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	j2, _, _ := s.ClaimNext(ctx, 1)
@@ -313,5 +313,32 @@ func TestBackup(t *testing.T) {
 	defer b.Close()
 	if n, _ := b.QueuedCount(ctx); n != 1 {
 		t.Fatal(n)
+	}
+}
+
+func TestProviderAssignedNativeIDAndEffort(t *testing.T) {
+	s := openTest(t)
+	var ids []string
+	for i := 0; i < 2; i++ {
+		sess := newSession("/oc"+string(rune('a'+i)), false)
+		sess.Provider, sess.NativeSessionID, sess.Effort = "opencode", "", "high"
+		if _, err := s.CreateSessionWithJob(ctx, sess, newJob(), nil, 10); err != nil {
+			t.Fatalf("session %d: %v", i, err)
+		}
+		ids = append(ids, sess.ID)
+	}
+	got, err := s.GetSession(ctx, ids[0])
+	if err != nil || got.NativeSessionID != "" || got.Effort != "high" || got.NativeState != NativeReserved {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if err := s.ConfirmNativeSession(ctx, ids[0], "ses_123"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ResolveSession(ctx, ids[0], true, ""); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.GetSession(ctx, ids[0])
+	if got.NativeSessionID != "" || got.NativeState != NativeReserved {
+		t.Fatalf("after reset: %+v", got)
 	}
 }

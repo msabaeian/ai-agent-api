@@ -1,0 +1,26 @@
+{
+  "mcp": {
+    "playwright": {
+      "type": "local",
+      "command": ["npx", "-y", "@playwright/mcp@latest", "--isolated"],
+      "enabled": true,
+      "timeout": 60000
+    }
+  },
+  "permission": {
+    "read": "deny",
+    "glob": "deny",
+    "grep": "deny",
+    "lsp": "deny",
+    "todowrite": "allow",
+    "edit": "deny",
+    "bash": "deny",
+    "task": "deny",
+    "skill": "deny",
+    "webfetch": "deny",
+    "websearch": "deny",
+    "question": "deny",
+    "external_directory": "deny",
+    "doom_loop": "deny"
+  }
+}

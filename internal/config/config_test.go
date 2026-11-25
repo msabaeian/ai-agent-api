@@ -78,6 +78,13 @@ func TestValidationErrors(t *testing.T) {
 		"bare without key":    base + "providers:\n  claude:\n    bare: true\n",
 		"bad setting source":  base + "providers:\n  claude:\n    setting_sources: global\n",
 		"bad tool name":       strings.Replace(base, "settings: perm/ro.json", "settings: perm/ro.json\n    tools: [\"Read,Bash\"]", 1),
+		"bad default effort":  base + "providers:\n  claude:\n    default_effort: turbo\n",
+		"opencode no models":  base + "providers:\n  opencode:\n    enabled: true\n",
+		"opencode bad model":  base + "providers:\n  opencode:\n    enabled: true\n    default_model: \"a b\"\n    allowed_models: [\"a b\"]\n",
+		"default disabled":    base + "defaults:\n  provider: opencode\n",
+		"no provider":         base + "providers:\n  claude:\n    enabled: false\n",
+		"bad prompt_via":      base + "providers:\n  opencode:\n    enabled: true\n    default_model: a/b\n    allowed_models: [a/b]\n    prompt_via: file\n",
+		"profile no policy":   strings.Replace(base, "    settings: perm/ro.json\n", "    browser: false\n", 1),
 	}
 	for name, y := range cases {
 		if _, err := Parse([]byte(y), filepath.Join(dir, "c.yaml")); err == nil {
@@ -135,5 +142,46 @@ func TestExampleConfigKeys(t *testing.T) {
 	}
 	if !c.Providers.Claude.BrowserEnabled || len(c.PermissionProfiles["readonly"].Tools) != 3 {
 		t.Fatal("example not decoded as expected")
+	}
+}
+
+func TestOpencodeConfig(t *testing.T) {
+	dir, base := writeFixture(t)
+	must := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, "perm", name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	must("oc.json", `{"permission":{"edit":"deny"}}`)
+	must("oc-browser.json", `{"permission":{"edit":"deny"}}`)
+	must("oc-bad.json", `[1,2]`)
+	oc := "providers:\n  opencode:\n    enabled: true\n    default_model: anthropic/claude-sonnet-5-5\n    allowed_models: [anthropic/claude-sonnet-5-5, ollama/llama3:8b]\n"
+	y := strings.Replace(base, "    settings: perm/ro.json\n", "    settings: perm/ro.json\n    opencode_config: perm/oc.json\n", 1) + oc
+	cfg, err := Parse([]byte(y), filepath.Join(dir, "c.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, ok := cfg.Provider(ProviderOpencode)
+	if !ok || v.PresetSessionID || v.CumulativeCost || v.MaxTurns != 100 || len(v.EffortLevels) != 4 || *cfg.Providers.Opencode.Standalone != true {
+		t.Fatalf("view: %+v", v)
+	}
+	if got := cfg.PermissionProfiles["readonly"].PolicyFile(ProviderOpencode); got != filepath.Join(dir, "perm", "oc.json") {
+		t.Fatalf("policy file %s", got)
+	}
+	if names := cfg.ProviderNames(); len(names) != 2 {
+		t.Fatalf("names %v", names)
+	}
+	// A browser profile needs an MCP server in its opencode config.
+	browser := strings.Replace(y, "permission_profiles:\n", "permission_profiles:\n  browser:\n    browser: true\n    opencode_config: perm/oc-browser.json\n", 1)
+	if _, err := Parse([]byte(browser), filepath.Join(dir, "c.yaml")); err == nil || !strings.Contains(err.Error(), "MCP") {
+		t.Fatalf("expected MCP error, got %v", err)
+	}
+	must("oc-browser.json", `{"mcp":{"playwright":{"type":"local","command":["npx","@playwright/mcp@latest"]}}}`)
+	if _, err := Parse([]byte(browser), filepath.Join(dir, "c.yaml")); err != nil {
+		t.Fatalf("browser profile with MCP: %v", err)
+	}
+	bad := strings.Replace(y, "perm/oc.json", "perm/oc-bad.json", 1)
+	if _, err := Parse([]byte(bad), filepath.Join(dir, "c.yaml")); err == nil {
+		t.Fatal("expected JSON object error")
 	}
 }

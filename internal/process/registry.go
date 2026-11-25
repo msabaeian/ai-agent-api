@@ -101,3 +101,12 @@ func leaderMatches(pgid int, exe string) bool {
 	}
 	return comm == exe || strings.HasPrefix(exe, comm) || strings.HasPrefix(comm, exe)
 }
+
+// WithExecutable returns a registry sharing the same state directory that
+// records exe as the expected leader name, for a second provider CLI.
+func (r *Registry) WithExecutable(exe string) *Registry {
+	if r == nil {
+		return nil
+	}
+	return &Registry{dir: r.dir, exe: filepath.Base(exe)}
+}

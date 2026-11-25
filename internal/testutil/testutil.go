@@ -15,39 +15,48 @@ import (
 	"github.com/msabawellis/go-ai-agent/internal/config"
 )
 
-var (
-	fakeOnce sync.Once
-	fakePath string
-	fakeErr  error
-)
+type fakeBuild struct {
+	once sync.Once
+	path string
+	err  error
+}
 
-// FakeClaude builds tests/fixtures/fakeclaude once per test binary and
-// returns its path.
-func FakeClaude(t testing.TB) string {
+var fakes sync.Map // package name -> *fakeBuild
+
+// buildFake builds tests/fixtures/<name> once per test binary.
+func buildFake(t testing.TB, name string) string {
 	t.Helper()
-	fakeOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "fakeclaude-")
+	v, _ := fakes.LoadOrStore(name, &fakeBuild{})
+	fb := v.(*fakeBuild)
+	fb.once.Do(func() {
+		dir, err := os.MkdirTemp("", name+"-")
 		if err != nil {
-			fakeErr = err
+			fb.err = err
 			return
 		}
-		fakePath = filepath.Join(dir, "fakeclaude")
+		fb.path = filepath.Join(dir, name)
 		gobin, err := exec.LookPath("go")
 		if err != nil {
-			fakeErr = fmt.Errorf("go toolchain not found in PATH: %w", err)
+			fb.err = fmt.Errorf("go toolchain not found in PATH: %w", err)
 			return
 		}
-		cmd := exec.Command(gobin, "build", "-o", fakePath, "github.com/msabawellis/go-ai-agent/tests/fixtures/fakeclaude")
+		cmd := exec.Command(gobin, "build", "-o", fb.path, "github.com/msabawellis/go-ai-agent/tests/fixtures/"+name)
 		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 		if out, err := cmd.CombinedOutput(); err != nil {
-			fakeErr = fmt.Errorf("build fake claude: %w\n%s", err, out)
+			fb.err = fmt.Errorf("build %s: %w\n%s", name, err, out)
 		}
 	})
-	if fakeErr != nil {
-		t.Fatal(fakeErr)
+	if fb.err != nil {
+		t.Fatal(fb.err)
 	}
-	return fakePath
+	return fb.path
 }
+
+// FakeClaude builds tests/fixtures/fakeclaude and returns its path.
+func FakeClaude(t testing.TB) string { return buildFake(t, "fakeclaude") }
+
+// FakeOpencode builds tests/fixtures/fakeopencode and returns its path.
+func FakeOpencode(t testing.TB) string { return buildFake(t, "fakeopencode") }
 
 // Options adjust the generated configuration.
 type Options struct {
@@ -60,6 +69,9 @@ type Options struct {
 	Extra          string // appended YAML (top-level keys not otherwise set)
 	Projects       []string
 	AuthYAML       string
+	// Opencode enables the opencode provider (fake CLI) with an
+	// opencode_config for every profile.
+	Opencode bool
 }
 
 // Config writes a configuration using the fake CLI under a temp dir and
@@ -143,6 +155,9 @@ storage:
 		o.MaxOutputBytes, o.MaxLineBytes, o.BrowserEnabled, projects.String(),
 		filepath.Join(perm, "readonly.json"), filepath.Join(perm, "development.json"), filepath.Join(perm, "browser.json"),
 		o.Projects[0], filepath.Join(dir, "raw"), o.Extra)
+	if o.Opencode {
+		y = addOpencode(t, y, dir, perm, o)
+	}
 	path := filepath.Join(dir, "config.yaml")
 	must(t, os.WriteFile(path, []byte(y), 0o600))
 	cfg, err := config.Load(path)
@@ -173,4 +188,31 @@ func must(t testing.TB, err error) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+func addOpencode(t testing.TB, y, dir, perm string, o Options) string {
+	t.Helper()
+	fake := FakeOpencode(t)
+	files := map[string]string{
+		"readonly":    `{"permission":{"edit":"deny","bash":"deny","webfetch":"deny"}}`,
+		"development": `{"permission":{"edit":"allow","bash":{"*":"deny","go test *":"allow"}}}`,
+		"browser":     `{"mcp":{"browser":{"type":"local","command":["fake-browser-mcp"],"enabled":true}},"permission":{"edit":"deny","bash":"deny"}}`,
+	}
+	for name, body := range files {
+		p := filepath.Join(perm, "oc-"+name+".json")
+		must(t, os.WriteFile(p, []byte(body), 0o600))
+		line := "    settings: " + filepath.Join(perm, name+".json") + "\n"
+		y = strings.Replace(y, line, line+"    opencode_config: "+p+"\n", 1)
+	}
+	block := fmt.Sprintf(`  opencode:
+    enabled: true
+    executable: %s
+    default_model: anthropic/claude-sonnet-5-5
+    allowed_models: [anthropic/claude-sonnet-5-5, openai/gpt-5]
+    max_steps: 20
+    max_output_bytes: %d
+    max_line_bytes: %d
+    browser_enabled: %t
+`, fake, o.MaxOutputBytes, o.MaxLineBytes, o.BrowserEnabled)
+	return strings.Replace(y, "projects:\n", block+"projects:\n", 1)
 }

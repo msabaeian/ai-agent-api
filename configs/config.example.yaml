@@ -168,6 +168,68 @@ providers:
     # session, observed on 2.1.325) or per_turn. The job's cost_usd is
     # derived from it. Default: cumulative
     cost_reporting: cumulative
+    # Effort levels clients may send as "effort" in POST /sessions; each is
+    # passed as --effort. Models support a subset (for example haiku may not
+    # take xhigh). [] turns effort off. Default: [low, medium, high, xhigh, max]
+    effort_levels: [low, medium, high, xhigh, max]
+    # Effort used when a client omits it. Must be one of effort_levels.
+    # "" sends no --effort, so the model's own default applies. Default: ""
+    default_effort: ""
+
+  # opencode (https://opencode.ai) as a second agent CLI, run as
+  # `opencode run --format json`. UNVERIFIED: built from the opencode docs
+  # and tested with a fake CLI only; run `agent-server check-cli` and a test
+  # job first. Log in once on the execution account (`opencode auth login`)
+  # or pass API keys through extra_env.
+  opencode:
+    # Turn the provider on. true or false. Default: false
+    enabled: false
+    # opencode binary name (looked up in PATH) or path. Default: opencode
+    executable: opencode
+    # Model used when a client omits "model", in provider/model form. Must
+    # be listed in allowed_models. Required when enabled.
+    default_model: anthropic/claude-sonnet-5-5
+    # Models clients may request (provider/model, as `opencode models`
+    # prints them). Required when enabled.
+    allowed_models: [anthropic/claude-sonnet-5-5, anthropic/claude-opus-5-5]
+    # opencode agent passed with --agent. Default: build
+    agent: build
+    # Maximum tool-use steps per job (the agent's "steps" option). Default: 100
+    max_steps: 100
+    # Output caps, as for claude. Defaults: 10485760, 4194304, 262144
+    max_output_bytes: 10485760
+    max_line_bytes: 4194304
+    max_stderr_bytes: 262144
+    # Allow browser profiles. opencode cannot use the Claude in Chrome
+    # extension; it drives a browser through the MCP server that the
+    # profile's opencode_config defines (configs/opencode/browser.json uses
+    # Playwright MCP with a temporary browser profile, so nothing you are
+    # signed in to is visible, and the browser closes when the job ends).
+    # Needs Node.js (npx). true or false. Default: false
+    browser_enabled: false
+    # Extra environment variable names passed through, for example
+    # [ANTHROPIC_API_KEY, OPENAI_API_KEY]. The API token variable is never
+    # passed. Default: []
+    extra_env: []
+    # Timeout for `opencode --version` in readiness checks. Default: 15s
+    health_check_timeout: 15s
+    # Effort levels, passed as --variant (opencode's provider-specific
+    # reasoning effort; which names work depends on the model's provider).
+    # [] turns effort off. Default: [low, medium, high, max]
+    effort_levels: [low, medium, high, max]
+    # Effort used when a client omits it; "" sends no --variant. Default: ""
+    default_effort: ""
+    # Pass --standalone so each job runs its own private opencode server that
+    # stops with the job (opencode 2.x). Set false on opencode 1.x, which
+    # has no such flag. Default: true
+    standalone: true
+    # Point XDG_CONFIG_HOME at an empty server-owned folder so your global
+    # opencode config (plugins, MCP servers, permissions) does not apply to
+    # server jobs. Logins are stored elsewhere and keep working. Default: true
+    isolate_user_config: true
+    # How the prompt is passed: stdin or argument (after --). Arguments are
+    # visible to other local users in the process list. Default: stdin
+    prompt_via: stdin
 
 # Workspaces clients can choose by name. The value is an existing directory;
 # symlinks are resolved at startup and the agent runs with it as its working
@@ -178,12 +240,19 @@ projects:
   backend: /home/agent/workspace/backend
 
 # Permission profiles clients can choose by name. At least one is required.
+# A profile works with a provider only if it has that provider's policy file
+# (settings for claude, opencode_config for opencode).
 permission_profiles:
   readonly:
     # Server-owned Claude settings file passed with --settings (allow/deny
     # rules, defaultMode, autoMemoryEnabled, blockReadsOutsideWorkingDirectories).
-    # Must exist. Required.
+    # Must exist. Needed for claude.
     settings: /etc/agent-server/permissions/readonly.json
+    # Server-owned opencode config fragment (JSON): "permission" rules and,
+    # for browser profiles, an "mcp" browser server. The server forces
+    # share off, auto-update off and the step limit on top of it. Needed
+    # for opencode. Default: unset (profile not usable with opencode)
+    opencode_config: /etc/agent-server/opencode/readonly.json
     # Whether jobs with this profile use the Chrome extension (--chrome).
     # Usable only when providers.claude.browser_enabled is true. Default: false
     browser: false
@@ -193,17 +262,19 @@ permission_profiles:
     tools: [Read, Glob, Grep]
   development:
     settings: /etc/agent-server/permissions/development.json
+    opencode_config: /etc/agent-server/opencode/development.json
     browser: false
     tools: [Read, Glob, Grep, Edit, Write, Bash]
   browser:
     settings: /etc/agent-server/permissions/browser.json
+    opencode_config: /etc/agent-server/opencode/browser.json
     browser: true
     # tools is left unset for the browser profile until it is tested with the
     # Chrome extension; its settings file denies file and shell tools.
 
 defaults:
-  # Provider used when a client omits "provider". Only claude in V1.
-  # Default: claude
+  # Provider used when a client omits "provider": claude or opencode. Must
+  # be enabled. Default: claude
   provider: claude
   # Project used when a client omits "project". If unset and exactly one
   # project exists, that one is used. Default: unset

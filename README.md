@@ -1,13 +1,16 @@
 # go-ai-agent
 
-A private Go REST service that runs the installed **Claude Code CLI** for you.
-A client creates a conversation with its first prompt, picks a model and a
-server-defined permission profile, and polls for the result. Jobs keep
+A private Go REST service that runs an installed agent CLI for you:
+**Claude Code**, or **opencode** as a second provider. A client creates a
+conversation with its first prompt, picks a provider, model, effort level and
+a server-defined permission profile, and polls for the result. Jobs keep
 running after the client disconnects, and follow-up messages resume the same
-native Claude session.
+native session.
 
-Runs on **Ubuntu Desktop** and **macOS**. Claude is the only provider in V1;
-the provider interface (`internal/agent`) leaves room for Codex and others.
+Runs on **Ubuntu Desktop** and **macOS**. Every provider implements the same
+`agent.Provider` interface (`internal/agent`) and lives in its own package
+(`internal/agent/claude`, `internal/agent/opencode`); the scheduler, worker
+and API only talk to that interface.
 
 - API reference: [`docs/openapi.yaml`](docs/openapi.yaml) (OpenAPI 3.1, with examples)
 - Design: the V1 plan this implements (sections referenced below)
@@ -18,6 +21,7 @@ the provider interface (`internal/agent`) leaves room for Codex and others.
 - [Quick start](#quick-start)
 - [Using the API](#using-the-api)
 - [Configuration](#configuration)
+- [Providers and effort](#providers-and-effort)
 - [Permission profiles and the browser](#permission-profiles-and-the-browser)
 - [How it works](#how-it-works)
 - [Admin commands](#admin-commands)
@@ -103,6 +107,56 @@ provider unavailable. Errors are always `{"error":{"code":"…","message":"…"}
 (header `Idempotent-Replayed: true`); a changed body returns 409. Keys are
 retained for `storage.idempotency_retention` (24h default) and then purged.
 
+## Providers and effort
+
+| | Claude Code (`claude`) | opencode (`opencode`) |
+|---|---|---|
+| Status | Verified on macOS with CLI 2.1.325 | **Unverified**: built from the opencode docs, tested with a fake CLI |
+| Command | `claude -p --output-format stream-json …` | `opencode run --format json …` |
+| Models | Aliases: `opus`, `sonnet`, `haiku` | `provider/model`, e.g. `anthropic/claude-sonnet-5-5` |
+| Native session | Server picks the UUID (`--session-id`), resumes with `--resume` | opencode reports `ses_…` on its first event; resumes with `--session` |
+| Effort | `--effort low\|medium\|high\|xhigh\|max` | `--variant <level>` (provider-specific) |
+| Permissions | Profile `settings` file (`--settings`, `dontAsk`) | Profile `opencode_config` JSON (`permission` rules) merged via `OPENCODE_CONFIG_CONTENT` |
+| Browser | Claude in Chrome extension (`--chrome`), tabs closed after the job | A browser MCP server from the profile (Playwright MCP by default) with a temporary profile; the browser closes when the job ends |
+| Cost | Running session total; the server stores the per-job difference | Sum of each step's cost in the run |
+
+**Effort.** `POST /sessions` takes an optional `"effort"`. It applies to every
+job in that session and is stored with it (`GET /sessions/{id}` shows it).
+Allowed values come from `providers.<name>.effort_levels`, and
+`default_effort` fills it in when a client omits it. `GET /providers` lists
+both. A value the server does not allow returns `400 UNKNOWN_EFFORT`. Which
+levels a model really supports is up to the model: Claude Code's docs say
+"available levels depend on the model".
+
+```bash
+curl -sS http://127.0.0.1:8080/sessions \
+  -H "Authorization: Bearer $AGENT_API_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"provider":"claude","model":"opus","effort":"high","prompt":"Find the flaky test"}'
+```
+
+**Turning on opencode.** Install opencode on the execution account, log in
+(`opencode auth login`) or pass API keys through `providers.opencode.extra_env`,
+then set `providers.opencode.enabled: true` with the models `opencode models`
+prints. Each profile needs an `opencode_config` file to be usable with
+opencode (examples in [`configs/opencode/`](configs/opencode)). Run
+`agent-server check-cli` and one test job before relying on it. The server
+always forces `share: disabled`, `autoupdate: false` and the step limit, and
+by default hides your global opencode config from server runs
+(`isolate_user_config`). These opencode details still need checking on a
+real install:
+
+- the exact `--format json` event shapes (`step_start`, `text`, `tool_use`, `step_finish`, `error`);
+- that a piped prompt is read from stdin (otherwise set `prompt_via: argument`);
+- `--standalone` (opencode 2.x; set `standalone: false` on 1.x) and `--variant` names per model provider;
+- that permission rules set to `ask` are rejected in `opencode run` (the shipped profiles only use `allow` and `deny`).
+
+**Browser with opencode.** opencode cannot use the Claude in Chrome
+extension. `configs/opencode/browser.json` starts Playwright MCP
+(`npx @playwright/mcp@latest --isolated`) for each job, which opens its own
+browser window with a throwaway profile: it does not see your tabs or
+sign-ins, and the window closes when the job ends. It needs Node.js. Config
+validation rejects an opencode browser profile without an `mcp` server.
+
 ## Configuration
 
 See [`configs/config.example.yaml`](configs/config.example.yaml). YAML holds
@@ -168,6 +222,8 @@ client ─HTTPS─> Caddy ─> agent-server serve (API, SQLite, scheduler)
 - **API** (`internal/api`, `internal/auth`): strict JSON, size caps, bearer auth, persistent bans, rate limits. The API is the only database writer.
 - **Scheduler** (`internal/job`): atomically claims the oldest eligible job in SQLite. One job per session (FIFO), one per workspace, one browser job at a time; blocked groups are skipped, not waited on. Polling backs up the in-memory wake-up signal. Job contexts come from the service lifecycle, never the HTTP request.
 - **Worker** (`internal/worker`): listens on a permission-restricted Unix socket, checks the peer UID (`SO_PEERCRED` on Linux, `LOCAL_PEERCRED` on macOS), caps message sizes and only executes structured requests that it re-validates against its own config. There is no generic command method. It never sees the API token or database. If `workers.socket` is empty, jobs run inside the API process instead (handy for single-account local use).
+- **Providers** (`internal/agent`): the `Provider` interface (`Name`, `Capabilities`, `Health`, `Execute`) with provider-neutral request and result types. Shared helpers (environment allowlist, request re-validation, raw output, diagnostics clean-up) live in `internal/agent/cliutil`.
+- **opencode adapter** (`internal/agent/opencode`): runs `opencode run --format json`, merges the profile's config with forced server keys into `OPENCODE_CONFIG_CONTENT`, records the `ses_…` ID from the first event, and sums step costs and tokens.
 - **Claude adapter** (`internal/agent/claude`): builds argv as a slice (no shell), writes the prompt to stdin, sets the workspace as working directory, passes an environment allowlist (never the API token), parses `stream-json`, persists the native session ID as soon as `system/init` arrives, and normalizes errors.
 - **Processes** (`internal/process`): each CLI runs in its own process group. Cancel/timeout sends SIGTERM to the group, then SIGKILL after `termination_grace`. Stray descendants are cleaned up after the leader exits. stdout/stderr are drained concurrently with total and per-line caps (no 64 KiB Scanner limit). On Linux, `Pdeathsig` kills the CLI if the worker dies; on both OSes a process-group registry in `workers.state_dir` terminates orphans at the next startup. Chrome is never in a job's process group.
 
@@ -318,6 +374,7 @@ acceptance flow all passed with the real CLI):
 | `--bare` | Works only with `ANTHROPIC_API_KEY`; with a subscription login it fails "Not logged in". Off by default, and config validation enforces the key |
 | `--chrome` | Confirmed in a real browser job on macOS |
 | `--append-system-prompt` | Listed in `--help`; used for browser jobs, not yet checked in a real run (unverified) |
+| `--effort` | In the CLI reference (`low`, `medium`, `high`, `xhigh`, `max`); not yet checked in a real run (unverified) |
 
 Observed stream-json behaviour the adapter handles: hook events
 (`system/hook_started`, `system/hook_response`) can arrive **before**

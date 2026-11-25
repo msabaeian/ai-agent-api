@@ -6,14 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/msabawellis/go-ai-agent/internal/agent"
+	"github.com/msabawellis/go-ai-agent/internal/agent/cliutil"
 	"github.com/msabawellis/go-ai-agent/internal/config"
 	"github.com/msabawellis/go-ai-agent/internal/process"
 )
@@ -21,19 +20,9 @@ import (
 // Name is the provider identifier.
 const Name = "claude"
 
-// baseEnv lists variables passed through to the CLI. Desktop variables are
-// needed for the Chrome integration on Linux; macOS needs few of them.
-var baseEnv = []string{
-	"HOME", "PATH", "USER", "LOGNAME", "SHELL", "TMPDIR", "TERM",
-	"LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_MESSAGES",
-	"DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR",
-	"XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "XDG_CONFIG_HOME",
-	"XDG_DATA_HOME", "XDG_CACHE_HOME", "DBUS_SESSION_BUS_ADDRESS",
-	"__CF_USER_TEXT_ENCODING",
-}
-
 // Provider runs the Claude Code CLI.
 type Provider struct {
+	full     *config.Config
 	cfg      config.ClaudeConfig
 	profiles map[string]config.PermissionProfile
 	projects map[string]string
@@ -49,17 +38,14 @@ type Provider struct {
 
 // New builds the provider from configuration. registry may be nil.
 func New(cfg *config.Config, registry *process.Registry) *Provider {
-	deny := map[string]bool{}
-	if cfg.Auth.TokenEnv != "" {
-		deny[cfg.Auth.TokenEnv] = true
-	}
 	return &Provider{
+		full:      cfg,
 		cfg:       cfg.Providers.Claude,
 		profiles:  cfg.PermissionProfiles,
 		projects:  cfg.Projects,
 		grace:     cfg.Workers.TerminationGrace.D(),
 		registry:  registry,
-		denyEnv:   deny,
+		denyEnv:   cliutil.DenyToken(cfg),
 		healthTTL: 30 * time.Second,
 	}
 }
@@ -101,61 +87,17 @@ func (p *Provider) version(ctx context.Context) error {
 }
 
 func (p *Provider) env() []string {
-	names := append(append([]string{}, baseEnv...), p.cfg.ExtraEnv...)
-	seen := map[string]bool{}
-	var env []string
-	for _, n := range names {
-		if seen[n] || p.denyEnv[n] {
-			continue
-		}
-		seen[n] = true
-		if v, ok := os.LookupEnv(n); ok {
-			env = append(env, n+"="+v)
-		}
-	}
+	env := cliutil.Env(p.cfg.ExtraEnv, p.denyEnv)
 	if *p.cfg.DisableAutoMemory {
 		env = append(env, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1")
 	}
 	return env
 }
 
-func (p *Provider) modelAllowed(m string) bool {
-	for _, a := range p.cfg.AllowedModels {
-		if a == m {
-			return true
-		}
-	}
-	return false
-}
-
 // Validate checks a request against this worker's own configuration. The
 // worker never trusts paths or policy chosen elsewhere.
 func (p *Provider) Validate(req agent.ExecutionRequest) (settings string, code string, err error) {
-	if !p.modelAllowed(req.Model) {
-		return "", agent.ErrModelUnavailable, fmt.Errorf("model %q is not allowed", req.Model)
-	}
-	prof, ok := p.profiles[req.PermissionProfile]
-	if !ok {
-		return "", agent.ErrProfileRevoked, errors.New("permission profile is no longer configured")
-	}
-	if prof.Browser != req.BrowserEnabled {
-		return "", agent.ErrProfileRevoked, errors.New("permission profile browser setting changed since the session was created")
-	}
-	if req.BrowserEnabled && !p.cfg.BrowserEnabled {
-		return "", agent.ErrBrowserUnavailable, errors.New("browser execution is disabled")
-	}
-	dir, ok := p.projects[req.Project]
-	if !ok {
-		return "", agent.ErrPermissionDenied, errors.New("project is no longer configured")
-	}
-	canon, err := config.CanonicalDir(req.WorkingDirectory)
-	if err != nil || canon != dir {
-		return "", agent.ErrPermissionDenied, errors.New("working directory does not match the configured project")
-	}
-	if strings.TrimSpace(req.Prompt) == "" {
-		return "", agent.ErrInternal, errors.New("empty prompt")
-	}
-	return prof.Settings, "", nil
+	return cliutil.CheckRequest(p.full, Name, req)
 }
 
 func (p *Provider) argOptions(settings string, tools []string) ArgOptions {
@@ -170,6 +112,7 @@ func OptionsFromConfig(cfg config.ClaudeConfig, settings string, tools []string)
 	}
 	return ArgOptions{
 		BrowserPrompt:   prompt,
+		Effort:          len(cfg.EffortLevels) > 0,
 		PermissionMode:  cfg.PermissionMode,
 		SettingsPath:    settings,
 		UseNoChromeFlag: *cfg.UseNoChromeFlag,
@@ -202,14 +145,9 @@ func (p *Provider) Execute(ctx context.Context, req agent.ExecutionRequest, obs 
 		defer cancel()
 	}
 
-	var raw *os.File
-	if req.RawOutputPath != "" {
-		if err := os.MkdirAll(filepath.Dir(req.RawOutputPath), 0o700); err == nil {
-			raw, _ = os.OpenFile(req.RawOutputPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		}
-		if raw != nil {
-			defer func() { _ = raw.Close() }()
-		}
+	raw := cliutil.OpenRaw(req.RawOutputPath)
+	if raw != nil {
+		defer func() { _ = raw.Close() }()
 	}
 
 	var stream Stream
@@ -280,6 +218,10 @@ func (p *Provider) closeLeftoverTabs(ctx context.Context, exe string, req agent.
 	creq.Resume = true
 	creq.NativeSessionID = native
 	creq.MaxTurns = 6
+	creq.Effort = "low"
+	if !contains(p.cfg.EffortLevels, "low") {
+		creq.Effort = ""
+	}
 	opts.BrowserPrompt = "" // already part of the session
 	args, err := BuildArgs(creq, opts)
 	if err != nil {
@@ -383,25 +325,9 @@ func (p *Provider) buildResult(ctx context.Context, req agent.ExecutionRequest, 
 	return out
 }
 
-// sanitize removes the workspace path and home directory from diagnostics.
-func (p *Provider) sanitize(s, workdir string) string {
-	if workdir != "" {
-		s = strings.ReplaceAll(s, workdir, "<workspace>")
-	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" && home != "/" {
-		s = strings.ReplaceAll(s, home, "~")
-	}
-	return s
-}
+func (p *Provider) sanitize(s, workdir string) string { return cliutil.Sanitize(s, workdir) }
 
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if strings.TrimSpace(v) != "" {
-			return v
-		}
-	}
-	return ""
-}
+func firstNonEmpty(vals ...string) string { return cliutil.FirstNonEmpty(vals...) }
 
 // CheckResult reports the outcome of CheckCLI.
 type CheckResult struct {
@@ -453,4 +379,13 @@ func CheckCLI(ctx context.Context, executable string, optional []string) (CheckR
 		r.MissingRequired = append(r.MissingRequired, "--output-format stream-json")
 	}
 	return r, nil
+}
+
+func contains(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
 }

@@ -68,7 +68,7 @@ type opts struct {
 	settings                string
 	maxTurns                int
 	chrome, noChrome        bool
-	systemPrompt            string
+	systemPrompt, effort    string
 	settingSources, tools   string
 	strictMCP, bare         bool
 }
@@ -115,6 +115,8 @@ func parse(args []string) (opts, error) {
 			o.strictMCP = true
 		case "--bare":
 			o.bare = true
+		case "--effort":
+			o.effort, err = next(&i)
 		case "--append-system-prompt":
 			o.systemPrompt, err = next(&i)
 		case "--chrome":
@@ -291,6 +293,9 @@ func run(args []string) int {
 		if o.systemPrompt != "" {
 			answer += " | sysprompt=on"
 		}
+		if o.effort != "" {
+			answer += " | effort=" + o.effort
+		}
 		if o.tools != "" {
 			answer += " | tools=" + o.tools
 		}
@@ -337,6 +342,7 @@ Options:
   --strict-mcp-config              Only use MCP servers from --mcp-config
   --tools <tools...>               Built-in tools available to the model
   --bare                           Minimal mode
+  --effort <level>                 Effort level for the current session (low, medium, high, xhigh, max)
   --append-system-prompt <prompt>  Append a system prompt to the default system prompt
   --chrome                         Enable Claude in Chrome
   --no-chrome                      Disable Claude in Chrome

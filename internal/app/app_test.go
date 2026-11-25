@@ -411,7 +411,7 @@ func TestRestartRecovery(t *testing.T) {
 		t.Fatalf("session %v", r.body)
 	}
 	// Operator resolution releases the queued job.
-	if err := e.api.Store.ResolveSession(context.Background(), sess.ID, ""); err != nil {
+	if err := e.api.Store.ResolveSession(context.Background(), sess.ID, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	e.api.Scheduler.Notify()
