@@ -138,13 +138,13 @@ providers:
 projects:
 %spermission_profiles:
   readonly:
-    settings: %s
+    claudecode_config: %s
     browser: false
   development:
-    settings: %s
+    claudecode_config: %s
     browser: false
   browser:
-    settings: %s
+    claudecode_config: %s
     browser: true
 defaults:
   project: %s
@@ -201,7 +201,7 @@ func addOpencode(t testing.TB, y, dir, perm string, o Options) string {
 	for name, body := range files {
 		p := filepath.Join(perm, "oc-"+name+".json")
 		must(t, os.WriteFile(p, []byte(body), 0o600))
-		line := "    settings: " + filepath.Join(perm, name+".json") + "\n"
+		line := "    claudecode_config: " + filepath.Join(perm, name+".json") + "\n"
 		y = strings.Replace(y, line, line+"    opencode_config: "+p+"\n", 1)
 	}
 	block := fmt.Sprintf(`  opencode:

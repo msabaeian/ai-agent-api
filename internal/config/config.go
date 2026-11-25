@@ -214,7 +214,12 @@ type ClaudeConfig struct {
 // files: a Claude settings file and/or an opencode config fragment. A
 // profile is usable only with the providers it has a file for.
 type PermissionProfile struct {
-	Settings string `yaml:"settings"`
+	// ClaudeCodeConfig is the Claude Code settings file passed with
+	// --settings (allow/deny rules, defaultMode, ...).
+	ClaudeCodeConfig string `yaml:"claudecode_config"`
+	// LegacySettings catches the old name of claudecode_config so the
+	// error can say it was renamed.
+	LegacySettings string `yaml:"settings"`
 	// OpencodeConfig is a JSON file merged into opencode's configuration
 	// for this profile (permission rules, MCP servers such as a browser).
 	OpencodeConfig string `yaml:"opencode_config"`
@@ -501,7 +506,7 @@ func (c *Config) resolvePaths(base string) error {
 		c.Projects[name] = resolve(base, p)
 	}
 	for name, prof := range c.PermissionProfiles {
-		prof.Settings = resolve(base, prof.Settings)
+		prof.ClaudeCodeConfig = resolve(base, prof.ClaudeCodeConfig)
 		prof.OpencodeConfig = resolve(base, prof.OpencodeConfig)
 		c.PermissionProfiles[name] = prof
 	}
@@ -670,13 +675,17 @@ func (c *Config) Validate() error {
 			add("permission_profiles: %q is not a valid identifier", name)
 			continue
 		}
-		if prof.Settings == "" && prof.OpencodeConfig == "" {
-			add("permission_profiles.%s needs settings (Claude) or opencode_config (opencode)", name)
+		if prof.LegacySettings != "" {
+			add("permission_profiles.%s.settings was renamed to claudecode_config", name)
 			continue
 		}
-		if prof.Settings != "" {
-			if st, err := os.Stat(prof.Settings); err != nil || !st.Mode().IsRegular() {
-				add("permission_profiles.%s.settings must be an existing file", name)
+		if prof.ClaudeCodeConfig == "" && prof.OpencodeConfig == "" {
+			add("permission_profiles.%s needs claudecode_config (Claude Code) or opencode_config (opencode)", name)
+			continue
+		}
+		if prof.ClaudeCodeConfig != "" {
+			if st, err := os.Stat(prof.ClaudeCodeConfig); err != nil || !st.Mode().IsRegular() {
+				add("permission_profiles.%s.claudecode_config must be an existing file", name)
 			}
 		}
 		if prof.OpencodeConfig != "" {
@@ -933,7 +942,7 @@ func (c *Config) ProviderNames() []string {
 func (p PermissionProfile) PolicyFile(provider string) string {
 	switch provider {
 	case ProviderClaude:
-		return p.Settings
+		return p.ClaudeCodeConfig
 	case ProviderOpencode:
 		return p.OpencodeConfig
 	}
@@ -941,12 +950,12 @@ func (p PermissionProfile) PolicyFile(provider string) string {
 }
 
 // PolicyKey is the profile key holding the policy file for provider:
-// "settings" for claude, "opencode_config" for opencode.
+// "claudecode_config" for claude, "opencode_config" for opencode.
 func PolicyKey(provider string) string {
 	if provider == ProviderOpencode {
 		return "opencode_config"
 	}
-	return "settings"
+	return "claudecode_config"
 }
 
 // ProfilesMissingPolicy lists, per enabled provider, the permission profiles

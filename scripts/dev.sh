@@ -85,17 +85,17 @@ projects:
   general: $WORKSPACE
 permission_profiles:
   readonly:
-    settings: $ROOT/configs/permissions/readonly.json
+    claudecode_config: $ROOT/configs/claudecode/readonly.json
     opencode_config: $ROOT/configs/opencode/readonly.json
     browser: false
     tools: [Read, Glob, Grep]
   development:
-    settings: $ROOT/configs/permissions/development.json
+    claudecode_config: $ROOT/configs/claudecode/development.json
     opencode_config: $ROOT/configs/opencode/development.json
     browser: false
     tools: [Read, Glob, Grep, Edit, Write, Bash]
   browser:
-    settings: $ROOT/configs/permissions/browser.json
+    claudecode_config: $ROOT/configs/claudecode/browser.json
     opencode_config: $ROOT/configs/opencode/browser.json
     browser: true
 defaults:

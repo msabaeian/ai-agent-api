@@ -30,7 +30,7 @@ projects:
   general: ws
 permission_profiles:
   readonly:
-    settings: perm/ro.json
+    claudecode_config: perm/ro.json
 `
 	return dir, base
 }
@@ -78,14 +78,15 @@ func TestValidationErrors(t *testing.T) {
 		"public bad host":     base + "server:\n  host: example.com\n",
 		"bare without key":    base + "providers:\n  claude:\n    bare: true\n",
 		"bad setting source":  base + "providers:\n  claude:\n    setting_sources: global\n",
-		"bad tool name":       strings.Replace(base, "settings: perm/ro.json", "settings: perm/ro.json\n    tools: [\"Read,Bash\"]", 1),
+		"bad tool name":       strings.Replace(base, "claudecode_config: perm/ro.json", "claudecode_config: perm/ro.json\n    tools: [\"Read,Bash\"]", 1),
 		"bad default effort":  base + "providers:\n  claude:\n    default_effort: turbo\n",
 		"opencode no models":  base + "providers:\n  opencode:\n    enabled: true\n",
 		"opencode bad model":  base + "providers:\n  opencode:\n    enabled: true\n    default_model: \"a b\"\n    allowed_models: [\"a b\"]\n",
 		"default disabled":    base + "defaults:\n  provider: opencode\n",
 		"no provider":         base + "providers:\n  claude:\n    enabled: false\n",
 		"bad prompt_via":      base + "providers:\n  opencode:\n    enabled: true\n    default_model: a/b\n    allowed_models: [a/b]\n    prompt_via: file\n",
-		"profile no policy":   strings.Replace(base, "    settings: perm/ro.json\n", "    browser: false\n", 1),
+		"profile no policy":   strings.Replace(base, "    claudecode_config: perm/ro.json\n", "    browser: false\n", 1),
+		"old settings key":    strings.Replace(base, "claudecode_config: perm/ro.json", "settings: perm/ro.json", 1),
 	}
 	for name, y := range cases {
 		if _, err := Parse([]byte(y), filepath.Join(dir, "c.yaml")); err == nil {
@@ -157,7 +158,7 @@ func TestOpencodeConfig(t *testing.T) {
 	must("oc-browser.json", `{"permission":{"edit":"deny"}}`)
 	must("oc-bad.json", `[1,2]`)
 	oc := "providers:\n  opencode:\n    enabled: true\n    default_model: anthropic/claude-sonnet-5-5\n    allowed_models: [anthropic/claude-sonnet-5-5, ollama/llama3:8b]\n"
-	y := strings.Replace(base, "    settings: perm/ro.json\n", "    settings: perm/ro.json\n    opencode_config: perm/oc.json\n", 1) + oc
+	y := strings.Replace(base, "    claudecode_config: perm/ro.json\n", "    claudecode_config: perm/ro.json\n    opencode_config: perm/oc.json\n", 1) + oc
 	cfg, err := Parse([]byte(y), filepath.Join(dir, "c.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -216,7 +217,7 @@ func TestOpencodeBaseConfigModels(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "perm", "ollama.json"), []byte(`{"provider":{"ollama":{"models":{"glm-5.3:cloud":{}}}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	y := strings.Replace(base, "    settings: perm/ro.json\n", "    settings: perm/ro.json\n    opencode_config: perm/oc.json\n", 1) +
+	y := strings.Replace(base, "    claudecode_config: perm/ro.json\n", "    claudecode_config: perm/ro.json\n    opencode_config: perm/oc.json\n", 1) +
 		"providers:\n  opencode:\n    enabled: true\n    base_config: perm/ollama.json\n    default_model: ollama/glm-5.3:cloud\n    allowed_models: [ollama/glm-5.3:cloud, anthropic/claude-sonnet-5-5]\n"
 	if _, err := Parse([]byte(y), filepath.Join(dir, "c.yaml")); err != nil {
 		t.Fatal(err)

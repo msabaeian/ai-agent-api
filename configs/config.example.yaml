@@ -273,13 +273,14 @@ projects:
 
 # Permission profiles clients can choose by name. At least one is required.
 # A profile works with a provider only if it has that provider's policy file
-# (settings for claude, opencode_config for opencode).
+# (claudecode_config for claude, opencode_config for opencode).
 permission_profiles:
   readonly:
-    # Server-owned Claude settings file passed with --settings (allow/deny
-    # rules, defaultMode, autoMemoryEnabled, blockReadsOutsideWorkingDirectories).
-    # Must exist. Needed for claude.
-    settings: /etc/agent-server/permissions/readonly.json
+    # Server-owned Claude Code settings file passed with --settings
+    # (allow/deny rules, defaultMode, autoMemoryEnabled,
+    # blockReadsOutsideWorkingDirectories). Must exist. Needed for claude.
+    # (Called "settings" before; the old name is rejected with a hint.)
+    claudecode_config: /etc/agent-server/claudecode/readonly.json
     # Server-owned opencode config fragment (JSON): "permission" rules and,
     # for browser profiles, an "mcp" browser server. The server forces
     # share off, auto-update off and the step limit on top of it. Needed
@@ -293,16 +294,16 @@ permission_profiles:
     # omitted, all built-in tools visible)
     tools: [Read, Glob, Grep]
   development:
-    settings: /etc/agent-server/permissions/development.json
+    claudecode_config: /etc/agent-server/claudecode/development.json
     opencode_config: /etc/agent-server/opencode/development.json
     browser: false
     tools: [Read, Glob, Grep, Edit, Write, Bash]
   browser:
-    settings: /etc/agent-server/permissions/browser.json
+    claudecode_config: /etc/agent-server/claudecode/browser.json
     opencode_config: /etc/agent-server/opencode/browser.json
     browser: true
     # tools is left unset for the browser profile until it is tested with the
-    # Chrome extension; its settings file denies file and shell tools.
+    # Chrome extension; its claudecode_config denies file and shell tools.
 
 defaults:
   # Provider used when a client omits "provider": claude or opencode. Must

@@ -224,7 +224,7 @@ func checkClaude(ctx context.Context, out io.Writer, cfg *config.Config) error {
 	browser := false
 	var tools []string
 	for _, prof := range cfg.PermissionProfiles {
-		browser = browser || (prof.Browser && prof.Settings != "" && cfg.Providers.Claude.BrowserEnabled)
+		browser = browser || (prof.Browser && prof.ClaudeCodeConfig != "" && cfg.Providers.Claude.BrowserEnabled)
 		if len(prof.Tools) > 0 {
 			tools = prof.Tools
 		}

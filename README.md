@@ -116,7 +116,7 @@ retained for `storage.idempotency_retention` (24h default) and then purged.
 | Models | Aliases: `opus`, `sonnet`, `haiku` | `provider/model` as `opencode models` prints it, e.g. `ollama-cloud/glm-5.3` |
 | Native session | Server picks the UUID (`--session-id`), resumes with `--resume` | opencode reports `ses_…` on its first event; resumes with `--session` |
 | Effort | `--effort low\|medium\|high\|xhigh\|max` | Model variant: `--model provider/model#high` |
-| Permissions | Profile `settings` file (`--settings`, `dontAsk`) | Profile `opencode_config` JSON (`permission` rules) merged via `OPENCODE_CONFIG_CONTENT` |
+| Permissions | Profile `claudecode_config` file (`--settings`, `dontAsk`) | Profile `opencode_config` JSON (`permission` rules) merged via `OPENCODE_CONFIG_CONTENT` |
 | Browser | Claude in Chrome extension (`--chrome`) in your Chrome, tabs closed after the job | chrome-devtools-mcp starts a separate headless Chrome with a throwaway profile; it exits with the job, so no tabs stay open |
 | Cost | Running session total; the server stores the per-job difference | Sum of each step's cost in the run |
 
@@ -207,15 +207,19 @@ environment variables, flags or filesystem paths. Project directories are
 canonicalized (symlinks resolved) at startup and re-checked by the worker
 before every run.
 
-Sessions store a fingerprint of their profile's settings file
+Sessions store a fingerprint of their profile's policy file
 (`policy_version`). If a profile is **removed**, its sessions fail closed
-(`PROFILE_REVOKED`). If the settings file **changes**, the new policy applies
+(`PROFILE_REVOKED`). If the policy file **changes**, the new policy applies
 and a warning is logged.
 
 ## Permission profiles and the browser
 
-Profiles map safe names to server-owned Claude settings files in
-[`configs/permissions/`](configs/permissions):
+Profiles map safe names to server-owned policy files: a Claude Code
+settings file (`claudecode_config`, files in
+[`configs/claudecode/`](configs/claudecode)) and an opencode config
+(`opencode_config`, files in [`configs/opencode/`](configs/opencode)). A
+profile works with a provider only if it sets that provider's key. The
+Claude Code profiles:
 
 - `readonly`: Read/Glob/Grep only; edits, Bash and web tools denied. The default.
 - `development`: adds edits **inside the workspace only** (`Edit(./**)`) and a few vetted Bash commands (tests, git inspection).
@@ -316,9 +320,10 @@ make build && sudo make install PREFIX=/opt/agent-server
 sudo useradd --system --home /var/lib/agent-server --shell /usr/sbin/nologin agent-api
 sudo groupadd agent-ipc && sudo usermod -aG agent-ipc agent-api && sudo usermod -aG agent-ipc agent
 sudo install -d -m 0750 -o agent-api -g agent-api /var/lib/agent-server
-sudo install -d -m 0755 /etc/agent-server /etc/agent-server/permissions
+sudo install -d -m 0755 /etc/agent-server /etc/agent-server/claudecode /etc/agent-server/opencode
 sudo cp configs/config.example.yaml /etc/agent-server/config.yaml   # then edit
-sudo cp configs/permissions/*.json /etc/agent-server/permissions/
+sudo cp configs/claudecode/*.json /etc/agent-server/claudecode/
+sudo cp configs/opencode/*.json /etc/agent-server/opencode/
 echo "AGENT_API_TOKEN=$(openssl rand -hex 32)" | sudo install -m 0600 -o agent-api /dev/stdin /etc/agent-server/server.env
 make install-service     # systemd unit + tmpfiles for /run/agent-server; prints the remaining steps
 ```
@@ -336,7 +341,7 @@ make build && sudo make install PREFIX=/usr/local/agent-server
 # create agent-api (System Settings or dscl) and an agent-ipc group containing agent-api and agent
 sudo install -d -m 0750 -o agent-api /usr/local/var/agent-server
 sudo install -d -m 2770 -o agent -g agent-ipc /usr/local/var/run/agent-server
-sudo install -d -m 0755 /usr/local/etc/agent-server/permissions
+sudo install -d -m 0755 /usr/local/etc/agent-server/claudecode
 sudo cp configs/config.example.yaml /usr/local/etc/agent-server/config.yaml   # edit paths, set auth.token_file
 openssl rand -hex 32 | sudo install -m 0600 -o agent-api /dev/stdin /usr/local/etc/agent-server/token
 make install-service     # LaunchDaemon for the API; prints LaunchAgent steps for the worker
