@@ -127,8 +127,11 @@ func TestMiddleware(t *testing.T) {
 		h.ServeHTTP(w, r)
 		return w.Code
 	}
-	if c := do("192.0.2.1", "/health", ""); c != 204 {
-		t.Fatalf("health %d", c)
+	if c := do("192.0.2.1", "/health", ""); c != 401 {
+		t.Fatalf("health without token %d", c)
+	}
+	if c := do("192.0.2.1", "/health", "Bearer "+token); c != 204 {
+		t.Fatalf("health with token %d", c)
 	}
 	if c := do("192.0.2.1", "/ready", ""); c != 401 {
 		t.Fatalf("missing token %d", c)

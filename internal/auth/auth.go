@@ -80,8 +80,6 @@ type Middleware struct {
 	unauth   *KeyedLimiter
 	authed   *KeyedLimiter
 	log      *slog.Logger
-	// Public lists exact paths served without authentication (liveness).
-	Public map[string]bool
 }
 
 // NewMiddleware builds the middleware.
@@ -96,7 +94,6 @@ func NewMiddleware(cfg config.AuthConfig, verifier *Verifier, bans BanStore, log
 		unauth:   NewKeyedLimiter(perMinute(cfg.UnauthenticatedPerMinute), cfg.UnauthenticatedPerMinute, cfg.MaxTrackedClients),
 		authed:   NewKeyedLimiter(perMinute(cfg.RequestsPerMinute), cfg.RequestsPerMinute, cfg.MaxTrackedClients),
 		log:      log,
-		Public:   map[string]bool{"/health": true},
 	}
 }
 
@@ -118,15 +115,6 @@ func (m *Middleware) Wrap(next http.Handler) http.Handler {
 		}
 		r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, ip))
 		ipKey := ip.String()
-
-		if m.Public[r.URL.Path] {
-			if !m.unauth.Allow(ipKey) {
-				tooMany(w)
-				return
-			}
-			next.ServeHTTP(w, r)
-			return
-		}
 
 		banned, err := m.bans.IsBanned(r.Context(), ipKey)
 		if err != nil {
