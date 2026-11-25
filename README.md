@@ -192,7 +192,13 @@ profile** (`providers.opencode.browser_profile_dir`, default
   (`--isolated --headless`: a throwaway profile per job, no window) for
   machines without a desktop session.
 - The agent can run JavaScript in the page (`evaluate_script`); add
-  `--javascriptEvaluation=false` to the command to turn that off.
+  `--javascriptEvaluation=false` to the command to turn that off. The
+  shipped browser profiles hide `upload_file` (it could send local files to
+  a site). `take_screenshot` can save images to a path the model picks
+  (seen under `$TMPDIR`); opencode's `edit: deny` does not cover MCP tools.
+- Tested on macOS: funda.nl showed the listing on the first load, then
+  answered later navigations with a reCAPTCHA, which the agent does not
+  solve. Visiting the site once yourself with `--sign-in` (below) may help.
 
 chrome-devtools-mcp can also attach to your own Chrome (`--autoConnect`), but
 that mode is not shipped: it would act in your real tabs and accounts. Config

@@ -39,6 +39,7 @@
     "opencode_*": false,
     "execute": false,
     "generate_*": false,
-    "skill": false
+    "skill": false,
+    "chrome-devtools_upload_file": false
   }
 }
