@@ -1,0 +1,11 @@
+/bin/
+/.data/
+/configs/config.local.yaml
+.env
+*.db
+*.db-wal
+*.db-shm
+/raw/
+*.jsonl
+/coverage.out
+.DS_Store

@@ -1,0 +1,539 @@
+// Package config loads and validates the typed YAML configuration.
+//
+// Non-secret settings live in YAML. Secrets (the API token) come from the
+// environment or a protected file and are never stored in this struct as
+// plain configuration values.
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Config is the full service configuration.
+type Config struct {
+	Server             ServerConfig                 `yaml:"server"`
+	Auth               AuthConfig                   `yaml:"auth"`
+	Database           DatabaseConfig               `yaml:"database"`
+	Workers            WorkersConfig                `yaml:"workers"`
+	Providers          ProvidersConfig              `yaml:"providers"`
+	Projects           map[string]string            `yaml:"projects"`
+	PermissionProfiles map[string]PermissionProfile `yaml:"permission_profiles"`
+	Defaults           DefaultsConfig               `yaml:"defaults"`
+	Storage            StorageConfig                `yaml:"storage"`
+
+	// path is the file the configuration was loaded from.
+	path string
+}
+
+// ServerConfig controls the HTTP listener.
+type ServerConfig struct {
+	Host                string   `yaml:"host"`
+	Port                int      `yaml:"port"`
+	MaxRequestBodyBytes int64    `yaml:"max_request_body_bytes"`
+	ShutdownTimeout     Duration `yaml:"shutdown_timeout"`
+}
+
+// AuthConfig controls bearer-token authentication, bans and rate limits.
+type AuthConfig struct {
+	TokenEnv                    string   `yaml:"token_env"`
+	TokenFile                   string   `yaml:"token_file"`
+	BanDuration                 Duration `yaml:"ban_duration"`
+	MaxFailedAttempts           int      `yaml:"max_failed_attempts"`
+	BanMissingToken             bool     `yaml:"ban_missing_token"`
+	RequestsPerMinute           int      `yaml:"requests_per_minute"`
+	UnauthenticatedPerMinute    int      `yaml:"unauthenticated_requests_per_minute"`
+	MaxTrackedClients           int      `yaml:"max_tracked_clients"`
+	TrustedProxies              []string `yaml:"trusted_proxies"`
+	ClientIPHeader              string   `yaml:"client_ip_header"`
+	trustedPrefixes             []netip.Prefix
+}
+
+// DatabaseConfig controls SQLite.
+type DatabaseConfig struct {
+	Path        string   `yaml:"path"`
+	BusyTimeout Duration `yaml:"busy_timeout"`
+}
+
+// WorkersConfig controls the scheduler and execution worker.
+type WorkersConfig struct {
+	Concurrency      int      `yaml:"concurrency"`
+	MaxQueuedJobs    int      `yaml:"max_queued_jobs"`
+	DefaultTimeout   Duration `yaml:"default_timeout"`
+	MaximumTimeout   Duration `yaml:"maximum_timeout"`
+	MaxBrowserJobs   int      `yaml:"max_browser_jobs"`
+	TerminationGrace Duration `yaml:"termination_grace"`
+	PollInterval     Duration `yaml:"poll_interval"`
+	// Socket is the worker IPC Unix socket. Empty means jobs run inside the
+	// API process (single-account local development).
+	Socket string `yaml:"socket"`
+	// SocketMode is the octal permission of the socket file (default 0660).
+	SocketMode uint32 `yaml:"socket_mode"`
+	// AllowedPeerUIDs lists UIDs the worker accepts connections from.
+	// Empty means only the worker's own UID.
+	AllowedPeerUIDs []int `yaml:"allowed_peer_uids"`
+	// StateDir holds the worker's process-group registry used to terminate
+	// orphaned agent processes after a crash.
+	StateDir string `yaml:"state_dir"`
+}
+
+// ProvidersConfig holds per-provider settings.
+type ProvidersConfig struct {
+	Claude ClaudeConfig `yaml:"claude"`
+}
+
+// ClaudeConfig configures the Claude Code CLI adapter.
+type ClaudeConfig struct {
+	Enabled        *bool    `yaml:"enabled"`
+	Executable     string   `yaml:"executable"`
+	DefaultModel   string   `yaml:"default_model"`
+	AllowedModels  []string `yaml:"allowed_models"`
+	MaxTurns       int      `yaml:"max_turns"`
+	MaxOutputBytes int64    `yaml:"max_output_bytes"`
+	MaxLineBytes   int64    `yaml:"max_line_bytes"`
+	MaxStderrBytes int64    `yaml:"max_stderr_bytes"`
+	BrowserEnabled bool     `yaml:"browser_enabled"`
+	// PermissionMode is passed as --permission-mode (default dontAsk).
+	PermissionMode string `yaml:"permission_mode"`
+	// UseNoChromeFlag passes --no-chrome for non-browser profiles.
+	UseNoChromeFlag *bool `yaml:"use_no_chrome_flag"`
+	// ExtraEnv lists additional environment variable names passed through to
+	// the CLI (for example ANTHROPIC_API_KEY when not using a login session).
+	ExtraEnv []string `yaml:"extra_env"`
+	// HealthCheckTimeout bounds `claude --version` during readiness checks.
+	HealthCheckTimeout Duration `yaml:"health_check_timeout"`
+}
+
+// PermissionProfile maps a safe client-facing name to a server-owned
+// Claude settings file.
+type PermissionProfile struct {
+	Settings string `yaml:"settings"`
+	Browser  bool   `yaml:"browser"`
+}
+
+// DefaultsConfig selects values used when a client omits a field.
+type DefaultsConfig struct {
+	Provider          string `yaml:"provider"`
+	Project           string `yaml:"project"`
+	PermissionProfile string `yaml:"permission_profile"`
+}
+
+// StorageConfig controls raw output capture and retention.
+type StorageConfig struct {
+	SaveRawOutput        bool     `yaml:"save_raw_output"`
+	RawOutputDir         string   `yaml:"raw_output_dir"`
+	IdempotencyRetention Duration `yaml:"idempotency_retention"`
+}
+
+// Duration is a time.Duration that unmarshals from strings like "30s".
+type Duration time.Duration
+
+// D returns the value as a time.Duration.
+func (d Duration) D() time.Duration { return time.Duration(d) }
+
+// UnmarshalYAML parses Go duration strings.
+func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
+	var s string
+	if err := n.Decode(&s); err != nil {
+		return err
+	}
+	v, err := time.ParseDuration(s)
+	if err != nil {
+		return fmt.Errorf("invalid duration %q: %w", s, err)
+	}
+	*d = Duration(v)
+	return nil
+}
+
+// MarshalYAML renders the duration as a string.
+func (d Duration) MarshalYAML() (any, error) { return time.Duration(d).String(), nil }
+
+// Load reads, defaults, resolves and validates a configuration file.
+func Load(path string) (*Config, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read config: %w", err)
+	}
+	return Parse(raw, path)
+}
+
+// Parse decodes configuration bytes. Relative paths are resolved against the
+// directory of path.
+func Parse(raw []byte, path string) (*Config, error) {
+	cfg := &Config{}
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	dec.KnownFields(true)
+	if err := dec.Decode(cfg); err != nil {
+		return nil, fmt.Errorf("parse config: %w", err)
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	cfg.path = abs
+	cfg.applyDefaults()
+	if err := cfg.resolvePaths(filepath.Dir(abs)); err != nil {
+		return nil, err
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+// Path returns the file the configuration was loaded from.
+func (c *Config) Path() string { return c.path }
+
+func (c *Config) applyDefaults() {
+	s := &c.Server
+	if s.Host == "" {
+		s.Host = "127.0.0.1"
+	}
+	if s.Port == 0 {
+		s.Port = 8080
+	}
+	if s.MaxRequestBodyBytes == 0 {
+		s.MaxRequestBodyBytes = 1 << 20
+	}
+	if s.ShutdownTimeout == 0 {
+		s.ShutdownTimeout = Duration(30 * time.Second)
+	}
+	a := &c.Auth
+	if a.TokenEnv == "" && a.TokenFile == "" {
+		a.TokenEnv = "AGENT_API_TOKEN"
+	}
+	if a.BanDuration == 0 {
+		a.BanDuration = Duration(72 * time.Hour)
+	}
+	if a.MaxFailedAttempts == 0 {
+		a.MaxFailedAttempts = 1
+	}
+	if a.RequestsPerMinute == 0 {
+		a.RequestsPerMinute = 120
+	}
+	if a.UnauthenticatedPerMinute == 0 {
+		a.UnauthenticatedPerMinute = 30
+	}
+	if a.MaxTrackedClients == 0 {
+		a.MaxTrackedClients = 10000
+	}
+	if a.TrustedProxies == nil {
+		a.TrustedProxies = []string{"127.0.0.1/32", "::1/128"}
+	}
+	if a.ClientIPHeader == "" {
+		a.ClientIPHeader = "X-Forwarded-For"
+	}
+	if c.Database.BusyTimeout == 0 {
+		c.Database.BusyTimeout = Duration(5 * time.Second)
+	}
+	w := &c.Workers
+	if w.Concurrency == 0 {
+		w.Concurrency = 2
+	}
+	if w.MaxQueuedJobs == 0 {
+		w.MaxQueuedJobs = 100
+	}
+	if w.DefaultTimeout == 0 {
+		w.DefaultTimeout = Duration(2 * time.Hour)
+	}
+	if w.MaximumTimeout == 0 {
+		w.MaximumTimeout = Duration(6 * time.Hour)
+	}
+	if w.MaxBrowserJobs == 0 {
+		w.MaxBrowserJobs = 1
+	}
+	if w.TerminationGrace == 0 {
+		w.TerminationGrace = Duration(10 * time.Second)
+	}
+	if w.PollInterval == 0 {
+		w.PollInterval = Duration(2 * time.Second)
+	}
+	if w.SocketMode == 0 {
+		w.SocketMode = 0o660
+	}
+	cl := &c.Providers.Claude
+	if cl.Enabled == nil {
+		t := true
+		cl.Enabled = &t
+	}
+	if cl.Executable == "" {
+		cl.Executable = "claude"
+	}
+	if cl.DefaultModel == "" {
+		cl.DefaultModel = "sonnet"
+	}
+	if cl.AllowedModels == nil {
+		cl.AllowedModels = []string{"opus", "sonnet", "haiku"}
+	}
+	if cl.MaxTurns == 0 {
+		cl.MaxTurns = 100
+	}
+	if cl.MaxOutputBytes == 0 {
+		cl.MaxOutputBytes = 10 << 20
+	}
+	if cl.MaxLineBytes == 0 {
+		cl.MaxLineBytes = 4 << 20
+	}
+	if cl.MaxStderrBytes == 0 {
+		cl.MaxStderrBytes = 256 << 10
+	}
+	if cl.PermissionMode == "" {
+		cl.PermissionMode = "dontAsk"
+	}
+	if cl.UseNoChromeFlag == nil {
+		t := true
+		cl.UseNoChromeFlag = &t
+	}
+	if cl.HealthCheckTimeout == 0 {
+		cl.HealthCheckTimeout = Duration(15 * time.Second)
+	}
+	if c.Defaults.Provider == "" {
+		c.Defaults.Provider = "claude"
+	}
+	if c.Storage.IdempotencyRetention == 0 {
+		c.Storage.IdempotencyRetention = Duration(24 * time.Hour)
+	}
+}
+
+func resolve(base, p string) string {
+	if p == "" {
+		return ""
+	}
+	if strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			p = filepath.Join(home, p[2:])
+		}
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(base, p)
+	}
+	return filepath.Clean(p)
+}
+
+func (c *Config) resolvePaths(base string) error {
+	c.Database.Path = resolve(base, c.Database.Path)
+	c.Workers.Socket = resolve(base, c.Workers.Socket)
+	c.Workers.StateDir = resolve(base, c.Workers.StateDir)
+	c.Storage.RawOutputDir = resolve(base, c.Storage.RawOutputDir)
+	c.Auth.TokenFile = resolve(base, c.Auth.TokenFile)
+	// The executable may be a bare name looked up in PATH at execution time.
+	if strings.ContainsRune(c.Providers.Claude.Executable, os.PathSeparator) || strings.HasPrefix(c.Providers.Claude.Executable, "~/") {
+		c.Providers.Claude.Executable = resolve(base, c.Providers.Claude.Executable)
+	}
+	for name, p := range c.Projects {
+		c.Projects[name] = resolve(base, p)
+	}
+	for name, prof := range c.PermissionProfiles {
+		prof.Settings = resolve(base, prof.Settings)
+		c.PermissionProfiles[name] = prof
+	}
+	return nil
+}
+
+// maxSocketPath is the usable sun_path length (macOS 104, Linux 108, minus NUL).
+func maxSocketPath() int {
+	if runtime.GOOS == "darwin" || strings.HasSuffix(runtime.GOOS, "bsd") {
+		return 103
+	}
+	return 107
+}
+
+// Validate checks the configuration. Errors name the offending field.
+func (c *Config) Validate() error {
+	var errs []error
+	add := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+
+	if c.Server.Port < 1 || c.Server.Port > 65535 {
+		add("server.port must be 1-65535")
+	}
+	if _, err := netip.ParseAddr(c.Server.Host); err != nil && c.Server.Host != "localhost" {
+		add("server.host must be an IP address or localhost")
+	}
+	if c.Server.MaxRequestBodyBytes < 1024 {
+		add("server.max_request_body_bytes must be at least 1024")
+	}
+	if c.Auth.MaxFailedAttempts < 1 {
+		add("auth.max_failed_attempts must be >= 1")
+	}
+	if c.Auth.RequestsPerMinute < 1 || c.Auth.UnauthenticatedPerMinute < 1 {
+		add("auth rate limits must be >= 1")
+	}
+	c.Auth.trustedPrefixes = nil
+	for _, p := range c.Auth.TrustedProxies {
+		pfx, err := netip.ParsePrefix(p)
+		if err != nil {
+			add("auth.trusted_proxies: invalid prefix %q", p)
+			continue
+		}
+		c.Auth.trustedPrefixes = append(c.Auth.trustedPrefixes, pfx.Masked())
+	}
+	if c.Database.Path == "" {
+		add("database.path is required")
+	}
+	w := c.Workers
+	if w.Concurrency < 1 {
+		add("workers.concurrency must be >= 1")
+	}
+	if w.MaxQueuedJobs < 1 {
+		add("workers.max_queued_jobs must be >= 1")
+	}
+	if w.MaxBrowserJobs < 1 {
+		add("workers.max_browser_jobs must be >= 1")
+	}
+	if w.DefaultTimeout <= 0 || w.MaximumTimeout < w.DefaultTimeout {
+		add("workers.default_timeout must be > 0 and <= workers.maximum_timeout")
+	}
+	if w.Socket != "" && len(w.Socket) > maxSocketPath() {
+		add("workers.socket path is %d bytes; the limit on %s is %d", len(w.Socket), runtime.GOOS, maxSocketPath())
+	}
+	if w.SocketMode&^0o777 != 0 {
+		add("workers.socket_mode must be a permission mode like 0660")
+	}
+
+	cl := c.Providers.Claude
+	if *cl.Enabled {
+		if len(cl.AllowedModels) == 0 {
+			add("providers.claude.allowed_models must not be empty")
+		}
+		if !contains(cl.AllowedModels, cl.DefaultModel) {
+			add("providers.claude.default_model %q is not in allowed_models", cl.DefaultModel)
+		}
+		for _, m := range cl.AllowedModels {
+			if !validIdentifier(m) {
+				add("providers.claude.allowed_models: %q is not a safe model identifier", m)
+			}
+		}
+		if cl.MaxTurns < 1 {
+			add("providers.claude.max_turns must be >= 1")
+		}
+		if cl.MaxOutputBytes < 4096 || cl.MaxLineBytes < 1024 || cl.MaxLineBytes > cl.MaxOutputBytes {
+			add("providers.claude output caps are invalid")
+		}
+		if !validIdentifier(cl.PermissionMode) {
+			add("providers.claude.permission_mode is invalid")
+		}
+	}
+
+	if len(c.Projects) == 0 {
+		add("at least one project is required")
+	}
+	for name, p := range c.Projects {
+		if !validIdentifier(name) {
+			add("projects: %q is not a valid identifier", name)
+			continue
+		}
+		canon, err := CanonicalDir(p)
+		if err != nil {
+			add("projects.%s: %v", name, err)
+			continue
+		}
+		c.Projects[name] = canon
+	}
+	if len(c.PermissionProfiles) == 0 {
+		add("at least one permission profile is required")
+	}
+	for name, prof := range c.PermissionProfiles {
+		if !validIdentifier(name) {
+			add("permission_profiles: %q is not a valid identifier", name)
+			continue
+		}
+		if prof.Settings == "" {
+			add("permission_profiles.%s.settings is required", name)
+			continue
+		}
+		if st, err := os.Stat(prof.Settings); err != nil || !st.Mode().IsRegular() {
+			add("permission_profiles.%s.settings must be an existing file", name)
+		}
+		// A browser profile may exist while providers.claude.browser_enabled
+		// is false; requests for it are then rejected at validation time.
+	}
+	if c.Defaults.Project != "" {
+		if _, ok := c.Projects[c.Defaults.Project]; !ok {
+			add("defaults.project %q is not a configured project", c.Defaults.Project)
+		}
+	}
+	if c.Defaults.PermissionProfile != "" {
+		if _, ok := c.PermissionProfiles[c.Defaults.PermissionProfile]; !ok {
+			add("defaults.permission_profile %q is not a configured profile", c.Defaults.PermissionProfile)
+		}
+	}
+	if c.Defaults.Provider != "claude" {
+		add("defaults.provider must be claude in V1")
+	}
+	if c.Storage.SaveRawOutput && c.Storage.RawOutputDir == "" {
+		add("storage.raw_output_dir is required when save_raw_output is true")
+	}
+	return errors.Join(errs...)
+}
+
+// TrustedProxyPrefixes returns parsed trusted proxy prefixes.
+func (a *AuthConfig) TrustedProxyPrefixes() []netip.Prefix { return a.trustedPrefixes }
+
+// CanonicalDir resolves symlinks and verifies that p is an existing directory.
+func CanonicalDir(p string) (string, error) {
+	if !filepath.IsAbs(p) {
+		return "", errors.New("path must be absolute")
+	}
+	real, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return "", errors.New("directory does not exist or is not accessible")
+	}
+	st, err := os.Stat(real)
+	if err != nil || !st.IsDir() {
+		return "", errors.New("not a directory")
+	}
+	return real, nil
+}
+
+// ProjectNames returns sorted project names.
+func (c *Config) ProjectNames() []string { return sortedKeys(c.Projects) }
+
+// ProfileNames returns sorted permission profile names.
+func (c *Config) ProfileNames() []string { return sortedKeys(c.PermissionProfiles) }
+
+func sortedKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func contains(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+// validIdentifier accepts short names of letters, digits, '.', '_' and '-'
+// that cannot be mistaken for a flag.
+func validIdentifier(s string) bool {
+	if s == "" || len(s) > 64 || s[0] == '-' {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '-', r == '[', r == ']':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// ValidIdentifier is exported for request validation.
+func ValidIdentifier(s string) bool { return validIdentifier(s) }
