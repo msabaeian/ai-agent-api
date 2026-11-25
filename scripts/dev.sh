@@ -5,6 +5,8 @@
 # - Creates configs/config.local.yaml on first run (never overwrites it).
 # - Loads AGENT_API_TOKEN from the environment or from .env (must be chmod 600).
 # - FAKE_CLAUDE=1 uses the bundled fake CLI instead of the real claude.
+# - AGENT_DEV_WORKSPACE overrides the agent workspace
+#   (default ~/.local/share/agent-server-dev/workspace/general, outside the repo).
 # - Stops both processes on Ctrl-C.
 set -euo pipefail
 
@@ -29,7 +31,10 @@ else
   [[ -n "$CLAUDE_BIN" ]] || die "claude CLI not found in PATH (set CLAUDE_BIN, or use FAKE_CLAUDE=1)"
 fi
 
-mkdir -p "$DATA/workspace/general" "$DATA/raw" "$DATA/worker-state"
+# The agent workspace lives outside this repository so the CLI does not pick
+# up the repo's .claude settings or its per-repo memory folder.
+WORKSPACE="${AGENT_DEV_WORKSPACE:-$HOME/.local/share/agent-server-dev/workspace/general}"
+mkdir -p "$DATA/raw" "$DATA/worker-state" "$WORKSPACE"
 chmod 700 "$DATA"
 
 # Unix socket paths are limited (103 bytes on macOS). Fall back to a short
@@ -64,8 +69,9 @@ providers:
     # Keep your own user-level hooks, plugins, MCP servers and memory out of server runs.
     setting_sources: project,local
     strict_mcp_config: true
+    disable_auto_memory: true
 projects:
-  general: $DATA/workspace/general
+  general: $WORKSPACE
 permission_profiles:
   readonly:
     settings: $ROOT/configs/permissions/readonly.json

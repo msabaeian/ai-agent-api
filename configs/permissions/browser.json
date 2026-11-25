@@ -1,6 +1,8 @@
 {
+  "autoMemoryEnabled": false,
   "permissions": {
     "defaultMode": "dontAsk",
+    "blockReadsOutsideWorkingDirectories": true,
     "allow": [
       "mcp__claude-in-chrome__tabs_context_mcp",
       "mcp__claude-in-chrome__tabs_create_mcp",
@@ -10,6 +12,6 @@
       "mcp__claude-in-chrome__find",
       "mcp__claude-in-chrome__computer"
     ],
-    "deny": ["Edit", "Write", "NotebookEdit", "Bash", "WebFetch", "WebSearch"]
+    "deny": ["Edit", "Write", "NotebookEdit", "Bash", "WebFetch", "WebSearch", "Read(~/.claude/**)", "Read(~/.ssh/**)"]
   }
 }

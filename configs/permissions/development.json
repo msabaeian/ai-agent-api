@@ -1,13 +1,17 @@
 {
+  "autoMemoryEnabled": false,
   "permissions": {
     "defaultMode": "dontAsk",
+    "blockReadsOutsideWorkingDirectories": true,
     "allow": [
-      "Read", "Glob", "Grep", "Edit", "Write",
-      "Bash(git status)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)",
-      "Bash(go test:*)", "Bash(go vet:*)", "Bash(make test)", "Bash(make lint)"
+      "Read", "Glob", "Grep", "Edit(./**)",
+      "Bash(git status)", "Bash(git diff *)", "Bash(git log *)", "Bash(git show *)",
+      "Bash(go test *)", "Bash(go vet *)", "Bash(make test)", "Bash(make lint)"
     ],
     "deny": [
-      "Bash(git push:*)", "Bash(curl:*)", "Bash(wget:*)", "Bash(sudo:*)", "Bash(rm -rf:*)",
+      "Edit(~/.claude/**)", "Edit(~/.ssh/**)", "Edit(//etc/**)",
+      "Read(~/.claude/**)", "Read(~/.ssh/**)", "Read(~/.aws/**)", "Read(~/.gnupg/**)", "Read(~/.config/**)",
+      "Bash(git push *)", "Bash(curl *)", "Bash(wget *)", "Bash(sudo *)", "Bash(rm -rf *)",
       "WebFetch", "WebSearch"
     ]
   }

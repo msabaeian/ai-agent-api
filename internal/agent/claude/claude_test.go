@@ -212,6 +212,10 @@ func TestEnvAllowlistExcludesToken(t *testing.T) {
 	if !strings.Contains(res.Answer, "AGENT_API_TOKEN=unset") {
 		t.Fatalf("token leaked: %s", res.Answer)
 	}
+	res, _ = p.Execute(context.Background(), request(cfg, "FAKE_ENV=CLAUDE_CODE_DISABLE_AUTO_MEMORY"), nil)
+	if !strings.Contains(res.Answer, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=set") {
+		t.Fatalf("auto memory not disabled: %s", res.Answer)
+	}
 	res, _ = p.Execute(context.Background(), request(cfg, "FAKE_ENV=RANDOM_SECRET"), nil)
 	if !strings.Contains(res.Answer, "RANDOM_SECRET=unset") {
 		t.Fatalf("env leaked: %s", res.Answer)

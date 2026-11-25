@@ -44,7 +44,9 @@ make dev                                       # uses `claude` from PATH (or CLA
 `make dev` (via `scripts/dev.sh`):
 
 - creates `configs/config.local.yaml` on first run (git-ignored, never overwritten),
-- creates `.data/` for the database, a `general` workspace and worker state,
+- creates `.data/` for the database and worker state, and a `general` workspace at
+  `~/.local/share/agent-server-dev/workspace/general` (outside the repo, so the repo's
+  own `.claude` settings and memory folder are not picked up; override with `AGENT_DEV_WORKSPACE`),
 - loads the token from the environment or `.env` (must be `chmod 600`) without printing it,
 - runs `check-cli` against the real CLI and warns about missing flags,
 - starts the **worker** (without the token in its environment) and the **API** on `127.0.0.1:8080`,
@@ -126,8 +128,14 @@ Profiles map safe names to server-owned Claude settings files in
 [`configs/permissions/`](configs/permissions):
 
 - `readonly`: Read/Glob/Grep only; edits, Bash and web tools denied. The default.
-- `development`: adds Edit/Write and a few vetted Bash commands (tests, git inspection).
+- `development`: adds edits **inside the workspace only** (`Edit(./**)`) and a few vetted Bash commands (tests, git inspection).
 - `browser`: enables `--chrome` and allows only Chrome tools.
+
+Every profile sets `autoMemoryEnabled: false` and
+`permissions.blockReadsOutsideWorkingDirectories: true`, and denies reads of
+`~/.claude`, `~/.ssh` and similar folders. The adapter also sets
+`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, so runs never read or write memory under
+`~/.claude`.
 
 Important caveats from the plan (section 10):
 
@@ -296,7 +304,8 @@ acceptance flow all passed with the real CLI):
 |---|---|
 | `-p`, `--session-id`, `--resume`, `--model`, `--output-format stream-json`, `--verbose`, `--permission-mode dontAsk`, `--settings`, `--no-chrome` | Confirmed in real runs |
 | `--max-turns` | Confirmed working, but **not listed in `--help`**; `check-cli` notes it instead of failing |
-| `--setting-sources`, `--strict-mcp-config`, `--tools`, `--bare` | Listed in `--help`; isolation behaviour being verified |
+| `--setting-sources project,local`, `--strict-mcp-config`, `--tools` | Confirmed: removes user hooks, plugins, MCP servers and extra tools (Task, Skill, Cron…) |
+| `--bare` | Works only with `ANTHROPIC_API_KEY`; with a subscription login it fails "Not logged in". Off by default, and config validation enforces the key |
 | `--chrome` | Listed in `--help`; needs the Chrome extension setup to test |
 
 Observed stream-json behaviour the adapter handles: hook events

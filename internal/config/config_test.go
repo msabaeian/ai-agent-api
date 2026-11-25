@@ -1,6 +1,9 @@
 package config
 
 import (
+	"bytes"
+
+	"gopkg.in/yaml.v3"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,6 +75,9 @@ func TestValidationErrors(t *testing.T) {
 		"bad default profile": base + "defaults:\n  permission_profile: admin\n",
 		"long socket":         base + "workers:\n  socket: /" + strings.Repeat("s", 120) + "\n",
 		"public bad host":     base + "server:\n  host: example.com\n",
+		"bare without key":    base + "providers:\n  claude:\n    bare: true\n",
+		"bad setting source":  base + "providers:\n  claude:\n    setting_sources: global\n",
+		"bad tool name":       strings.Replace(base, "settings: perm/ro.json", "settings: perm/ro.json\n    tools: [\"Read,Bash\"]", 1),
 	}
 	for name, y := range cases {
 		if _, err := Parse([]byte(y), filepath.Join(dir, "c.yaml")); err == nil {
@@ -111,5 +117,23 @@ func TestValidIdentifier(t *testing.T) {
 		if ValidIdentifier(bad) {
 			t.Errorf("%q accepted", bad)
 		}
+	}
+}
+
+// TestExampleConfigKeys checks every key in configs/config.example.yaml is
+// known (paths in it do not exist here, so only decoding is checked).
+func TestExampleConfigKeys(t *testing.T) {
+	raw, err := os.ReadFile("../../configs/config.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	dec.KnownFields(true)
+	var c Config
+	if err := dec.Decode(&c); err != nil {
+		t.Fatal(err)
+	}
+	if !c.Providers.Claude.BrowserEnabled || len(c.PermissionProfiles["readonly"].Tools) != 3 {
+		t.Fatal("example not decoded as expected")
 	}
 }

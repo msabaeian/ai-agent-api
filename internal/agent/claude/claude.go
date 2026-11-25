@@ -112,6 +112,9 @@ func (p *Provider) env() []string {
 			env = append(env, n+"="+v)
 		}
 	}
+	if *p.cfg.DisableAutoMemory {
+		env = append(env, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1")
+	}
 	return env
 }
 

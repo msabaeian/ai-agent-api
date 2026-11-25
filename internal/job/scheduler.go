@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"path/filepath"
 	"sync"
 	"time"
@@ -331,6 +332,8 @@ func perJobCost(total float64, previous *float64) (job *float64, sessionTotal *f
 	if previous != nil && total >= *previous {
 		j = total - *previous
 	}
+	// Remove float noise such as 0.00012396999999999994.
+	j = math.Round(j*1e8) / 1e8
 	return &j, &t
 }
 

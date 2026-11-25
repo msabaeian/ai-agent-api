@@ -119,8 +119,13 @@ type ClaudeConfig struct {
 	// StrictMCPConfig passes --strict-mcp-config (no MCP servers from user or
 	// project configuration). Default true.
 	StrictMCPConfig *bool `yaml:"strict_mcp_config"`
-	// Bare passes --bare for a minimal session. Default false.
+	// Bare passes --bare for a minimal session. Default false. Requires
+	// ANTHROPIC_API_KEY in extra_env: bare mode ignores keychain/subscription
+	// logins (confirmed on CLI 2.1.325).
 	Bare bool `yaml:"bare"`
+	// DisableAutoMemory sets CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 for every run
+	// so the agent neither reads nor writes ~/.claude memory. Default true.
+	DisableAutoMemory *bool `yaml:"disable_auto_memory"`
 	// CostReporting says how the CLI reports total_cost_usd: "cumulative"
 	// (running total for the native session; observed on CLI 2.1.x) or
 	// "per_turn". Per-job cost is derived accordingly.
@@ -321,6 +326,10 @@ func (c *Config) applyDefaults() {
 		t := true
 		cl.StrictMCPConfig = &t
 	}
+	if cl.DisableAutoMemory == nil {
+		t := true
+		cl.DisableAutoMemory = &t
+	}
 	if cl.CostReporting == "" {
 		cl.CostReporting = "cumulative"
 	}
@@ -457,6 +466,9 @@ func (c *Config) Validate() error {
 					add("providers.claude.setting_sources must be a comma list of user, project, local")
 				}
 			}
+		}
+		if cl.Bare && !contains(cl.ExtraEnv, "ANTHROPIC_API_KEY") {
+			add("providers.claude.bare requires ANTHROPIC_API_KEY in extra_env (bare mode ignores subscription logins)")
 		}
 		if cl.CostReporting != "cumulative" && cl.CostReporting != "per_turn" {
 			add("providers.claude.cost_reporting must be cumulative or per_turn")

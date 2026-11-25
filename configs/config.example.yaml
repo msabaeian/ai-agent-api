@@ -1,85 +1,184 @@
 # agent-server configuration (non-secret settings only).
-# Relative paths are resolved against this file's directory; ~/ is expanded.
-# The API token comes from the environment variable named in auth.token_env
-# or from auth.token_file (chmod 600). It is never stored here.
 #
-# Production paths:
+# - Relative paths are resolved against this file's directory; "~/" is expanded.
+# - Durations use Go syntax: 500ms, 30s, 5m, 2h, 72h.
+# - Unknown keys are rejected and every value is validated at startup.
+# - The API token is never stored here: it comes from the environment variable
+#   named in auth.token_env, or from auth.token_file.
+#
+# Typical production locations:
 #   Ubuntu: /etc/agent-server/config.yaml, data in /var/lib/agent-server
 #   macOS:  /usr/local/etc/agent-server/config.yaml, data in /usr/local/var/agent-server
 
 server:
-  host: 127.0.0.1          # keep on localhost; put Caddy in front for HTTPS
+  # Address the HTTP API listens on. Must be an IP address or "localhost".
+  # Keep it on 127.0.0.1 and put Caddy (HTTPS) in front for remote access.
+  # Default: 127.0.0.1
+  host: 127.0.0.1
+  # TCP port of the HTTP API. Allowed: 1-65535. Default: 8080
   port: 8080
+  # Largest accepted request body in bytes; bigger bodies get 413.
+  # Minimum 1024. Default: 1048576 (1 MiB)
   max_request_body_bytes: 1048576
+  # How long a graceful shutdown waits for in-flight HTTP requests and for
+  # running jobs to stop (they are recorded as interrupted). Default: 30s
   shutdown_timeout: 30s
 
 auth:
+  # Name of the environment variable that holds the bearer token (at least
+  # 32 characters; generate with `openssl rand -hex 32`).
+  # Default: AGENT_API_TOKEN (used when token_file is not set)
   token_env: AGENT_API_TOKEN
-  # token_file: /etc/agent-server/token   # alternative to token_env
+  # Alternative to token_env: path to a file containing only the token. The
+  # file must not be readable by group or others (chmod 600). Use this on
+  # macOS, where launchd has no EnvironmentFile. Default: unset
+  # token_file: /etc/agent-server/token
+  # How long an IP stays banned after failed authentication. Default: 72h
   ban_duration: 72h
-  max_failed_attempts: 1                   # wrong token -> immediate ban
-  ban_missing_token: false                 # missing token -> 401 without ban
-  requests_per_minute: 120                 # authenticated, per client IP
-  unauthenticated_requests_per_minute: 30  # before a valid token, per client IP
-  max_tracked_clients: 10000               # bound on in-memory limiter entries
+  # Wrong-token attempts from one IP before it is banned. Minimum 1.
+  # Default: 1 (the first wrong token bans the IP)
+  max_failed_attempts: 1
+  # Whether a request with no Authorization header counts as a failed
+  # attempt. true or false. Default: false (missing token -> 401, no ban)
+  ban_missing_token: false
+  # Authenticated requests allowed per minute per client IP; excess gets 429.
+  # Minimum 1. Default: 120
+  requests_per_minute: 120
+  # Requests per minute per client IP before a valid token is seen (health
+  # checks and failed logins). Minimum 1. Default: 30
+  unauthenticated_requests_per_minute: 30
+  # Upper bound on client IPs tracked by the in-memory rate limiters; the
+  # least recently seen IP is dropped when full. Default: 10000
+  max_tracked_clients: 10000
+  # Proxies (CIDR prefixes) whose client_ip_header is trusted. Requests from
+  # any other address use the TCP peer address, so the header cannot be
+  # spoofed. Use [] to ignore the header entirely.
+  # Default: [127.0.0.1/32, "::1/128"]
   trusted_proxies: [127.0.0.1/32, "::1/128"]
+  # Header carrying the real client IP when the peer is a trusted proxy.
+  # It is read right to left, skipping trusted hops. Default: X-Forwarded-For
   client_ip_header: X-Forwarded-For
 
 database:
+  # SQLite database file. Created (with its directory, mode 0700) if missing.
+  # Required.
   path: /var/lib/agent-server/server.db
+  # How long a query waits for a SQLite lock before failing. Default: 5s
   busy_timeout: 5s
 
 workers:
+  # Jobs that may run at the same time. Minimum 1. Default: 2
   concurrency: 2
+  # Queued (not yet running) jobs accepted before new submissions get 429
+  # QUEUE_FULL. Minimum 1. Default: 100
   max_queued_jobs: 100
+  # Timeout for a job when the client sends no timeout_seconds. Must be
+  # > 0 and <= maximum_timeout. Default: 2h
   default_timeout: 2h
+  # Largest timeout_seconds a client may request. Default: 6h
   maximum_timeout: 6h
+  # Browser jobs that may run at once (they share one Chrome profile).
+  # Minimum 1. Default: 1
   max_browser_jobs: 1
+  # Delay between SIGTERM and SIGKILL when a job is cancelled or times out.
+  # Default: 10s
   termination_grace: 10s
+  # How often the scheduler checks the queue even without a wake-up signal.
+  # Default: 2s
   poll_interval: 2s
-  # Unix socket of the separate execution worker. Leave empty to run jobs
-  # inside the API process (single-account local use).
-  # macOS limits socket paths to 103 bytes.
+  # Unix socket of the separate execution worker (`agent-server worker`).
+  # Empty means jobs run inside the API process (single-account local use).
+  # Limit: 103 bytes on macOS, 107 on Linux. Default: "" (in-process)
   socket: /run/agent-server/worker.sock
+  # Permission bits of the socket file, in octal. Default: 0660
   socket_mode: 0660
-  # UIDs allowed to connect to the worker socket (the API account). Empty
-  # means only the worker's own UID.
+  # UIDs allowed to connect to the worker socket, normally the API account.
+  # Checked with SO_PEERCRED (Linux) or LOCAL_PEERCRED (macOS).
+  # Default: [] (only the worker's own UID)
   allowed_peer_uids: []
+  # Directory where the worker records running process groups, so orphaned
+  # agent processes are killed after a crash. Default: "" (disabled)
   state_dir: /var/lib/agent-server/worker-state
 
 providers:
   claude:
+    # Whether the Claude provider is enabled. true or false. Default: true
     enabled: true
-    executable: /home/agent/.local/bin/claude   # macOS: /Users/agent/.local/bin/claude
+    # Path to the claude CLI, or a bare name looked up in PATH.
+    # Default: claude. macOS example: /opt/homebrew/bin/claude
+    executable: /home/agent/.local/bin/claude
+    # Model used when a client omits "model". Must be in allowed_models.
+    # Default: sonnet
     default_model: sonnet
+    # Models clients may request (passed to --model; aliases or full names).
+    # Names may contain letters, digits, ".", "_", "-", "[" and "]".
+    # Default: [opus, sonnet, haiku]
     allowed_models: [opus, sonnet, haiku]
+    # Maximum agent turns per job (--max-turns). Minimum 1. Default: 100
     max_turns: 100
+    # Largest total stdout accepted from one run; beyond it the run is
+    # stopped with OUTPUT_LIMIT_EXCEEDED. Minimum 4096. Default: 10485760 (10 MiB)
     max_output_bytes: 10485760
+    # Largest single stream-json line. Minimum 1024, at most
+    # max_output_bytes. Default: 4194304 (4 MiB)
     max_line_bytes: 4194304
+    # stderr kept for diagnostics; the rest is discarded. Default: 262144 (256 KiB)
     max_stderr_bytes: 262144
+    # Whether browser profiles may run (--chrome). Needs the Claude in Chrome
+    # extension in the worker's desktop session. true or false. Default: false
     browser_enabled: true
-    permission_mode: dontAsk          # confirmed on CLI 2.1.325
-    use_no_chrome_flag: true          # confirmed on CLI 2.1.325
-    # Isolation from the execution account's own setup (user-level hooks,
-    # plugins, MCP servers, skills, memory). Listed in --help on 2.1.325.
-    setting_sources: project,local    # "" omits --setting-sources
-    strict_mcp_config: true           # --strict-mcp-config
-    bare: false                       # --bare (minimal mode); test before enabling
-    # The CLI reports total_cost_usd as a running total for the session
-    # (observed on 2.1.325); per-job cost is the difference.
-    cost_reporting: cumulative        # or per_turn
-    extra_env: []                     # e.g. [ANTHROPIC_API_KEY] if not using a login session
+    # Value for --permission-mode. dontAsk denies anything the profile does
+    # not pre-approve. Confirmed on CLI 2.1.325. Default: dontAsk
+    permission_mode: dontAsk
+    # Pass --no-chrome for non-browser profiles. Set false if your CLI
+    # rejects the flag. Confirmed on CLI 2.1.325. Default: true
+    use_no_chrome_flag: true
+    # Extra environment variable names passed through to the CLI, for example
+    # [ANTHROPIC_API_KEY] when not using a subscription login. The API token
+    # variable is never passed. Default: []
+    extra_env: []
+    # Timeout for `claude --version` in readiness checks. Default: 15s
     health_check_timeout: 15s
+    # Value for --setting-sources: comma list of user, project, local. Leaving
+    # out "user" keeps the execution account's own hooks, plugins and skills
+    # out of server runs. "" omits the flag. Default: project,local
+    setting_sources: project,local
+    # Pass --strict-mcp-config so no MCP servers load from user or project
+    # configuration. true or false. Default: true
+    strict_mcp_config: true
+    # Pass --bare (minimal mode). Requires ANTHROPIC_API_KEY in extra_env,
+    # because bare mode ignores subscription/keychain logins. Default: false
+    bare: false
+    # Set CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 so runs neither read nor write
+    # memory under ~/.claude. true or false. Default: true
+    disable_auto_memory: true
+    # How the CLI reports total_cost_usd: cumulative (a running total per
+    # session, observed on 2.1.325) or per_turn. The job's cost_usd is
+    # derived from it. Default: cumulative
+    cost_reporting: cumulative
 
+# Workspaces clients can choose by name. The value is an existing directory;
+# symlinks are resolved at startup and the agent runs with it as its working
+# directory. Names: letters, digits, ".", "_", "-". At least one is required.
+# Keep workspaces outside other git repositories.
 projects:
   general: /home/agent/workspace/general
   backend: /home/agent/workspace/backend
 
+# Permission profiles clients can choose by name. At least one is required.
 permission_profiles:
   readonly:
+    # Server-owned Claude settings file passed with --settings (allow/deny
+    # rules, defaultMode, autoMemoryEnabled, blockReadsOutsideWorkingDirectories).
+    # Must exist. Required.
     settings: /etc/agent-server/permissions/readonly.json
+    # Whether jobs with this profile use the Chrome extension (--chrome).
+    # Usable only when providers.claude.browser_enabled is true. Default: false
     browser: false
-    tools: [Read, Glob, Grep]          # --tools: the only built-in tools the agent sees
+    # Built-in tools the agent can see at all (--tools). Tools not listed are
+    # not offered, which is stronger than deny rules. Default: [] (flag
+    # omitted, all built-in tools visible)
+    tools: [Read, Glob, Grep]
   development:
     settings: /etc/agent-server/permissions/development.json
     browser: false
@@ -87,13 +186,26 @@ permission_profiles:
   browser:
     settings: /etc/agent-server/permissions/browser.json
     browser: true
+    # tools is left unset for the browser profile until it is tested with the
+    # Chrome extension; its settings file denies file and shell tools.
 
 defaults:
+  # Provider used when a client omits "provider". Only claude in V1.
+  # Default: claude
   provider: claude
+  # Project used when a client omits "project". If unset and exactly one
+  # project exists, that one is used. Default: unset
   project: general
-  permission_profile: readonly   # least privilege when the client omits it
+  # Profile used when a client omits "permission_profile". If unset, readonly
+  # is used when it exists (least privilege). Default: unset
+  permission_profile: readonly
 
 storage:
+  # Save each job's raw stream-json output (may contain secrets) as
+  # <raw_output_dir>/<job_id>.jsonl with mode 0600. true or false. Default: false
   save_raw_output: false
+  # Directory for raw output files; required when save_raw_output is true.
   raw_output_dir: /var/lib/agent-server/raw
+  # How long Idempotency-Key records are kept before a key can be reused.
+  # Default: 24h
   idempotency_retention: 24h

@@ -1,7 +1,12 @@
 {
+  "autoMemoryEnabled": false,
   "permissions": {
     "defaultMode": "dontAsk",
+    "blockReadsOutsideWorkingDirectories": true,
     "allow": ["Read", "Glob", "Grep"],
-    "deny": ["Edit", "Write", "NotebookEdit", "Bash", "WebFetch", "WebSearch"]
+    "deny": [
+      "Edit", "Write", "NotebookEdit", "Bash", "WebFetch", "WebSearch",
+      "Read(~/.claude/**)", "Read(~/.ssh/**)", "Read(~/.aws/**)", "Read(~/.gnupg/**)", "Read(~/.config/**)"
+    ]
   }
 }
