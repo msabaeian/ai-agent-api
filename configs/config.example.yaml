@@ -226,11 +226,21 @@ providers:
     default_effort: ""
     # Point XDG_CONFIG_HOME at an empty server-owned folder so your global
     # opencode config (plugins, MCP servers, permissions) does not apply to
-    # server jobs. Logins are stored elsewhere and keep working. Default: true
+    # server jobs, and stop opencode reading Claude Code's ~/.claude/CLAUDE.md
+    # and skills (OPENCODE_DISABLE_CLAUDE_CODE). Logins are stored elsewhere
+    # and keep working. Default: true
     isolate_user_config: true
     # How the prompt is passed: stdin or argument (after --). Arguments are
     # visible to other local users in the process list. Default: stdin
     prompt_via: stdin
+    # Optional separate opencode session database for server jobs (set as
+    # OPENCODE_DB). opencode stores logins such as the Ollama Cloud sign-in
+    # in its database, so a separate one starts with no logins and models
+    # fail with "Model unavailable". Use it only when models authenticate
+    # with API keys from base_config or extra_env. Server sessions then stay
+    # out of your own opencode session list. Default: shared (opencode's
+    # normal database)
+    # database: /var/lib/agent-server/opencode/opencode.db
     # Optional server-owned opencode JSON merged under every profile's
     # opencode_config, for providers opencode does not know built in (for
     # example a local Ollama at http://127.0.0.1:11434/v1). Each allowed

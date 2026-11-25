@@ -142,6 +142,13 @@ type OpencodeConfig struct {
 	// PromptVia is how the prompt reaches the CLI: stdin (default) or
 	// argument (passed after --).
 	PromptVia string `yaml:"prompt_via"`
+	// Database optionally gives server runs their own opencode session
+	// database (set as OPENCODE_DB). opencode 2.4.1 stores logins (for
+	// example the Ollama Cloud sign-in) in that database, so a separate one
+	// has no logins: use it only when models authenticate through
+	// base_config or extra_env API keys. Empty or "shared" (default) uses
+	// opencode's normal database.
+	Database string `yaml:"database"`
 	// BaseConfig is a server-owned opencode JSON config merged under every
 	// profile's opencode_config, typically "provider" definitions such as
 	// Ollama (needed because isolate_user_config hides the global config).
@@ -480,6 +487,9 @@ func (c *Config) resolvePaths(base string) error {
 	c.Auth.TokenFile = resolve(base, c.Auth.TokenFile)
 	// The executable may be a bare name looked up in PATH at execution time.
 	c.Providers.Opencode.BaseConfig = resolve(base, c.Providers.Opencode.BaseConfig)
+	if db := c.Providers.Opencode.Database; db != "" && db != "shared" {
+		c.Providers.Opencode.Database = resolve(base, db)
+	}
 	for _, exe := range []*string{&c.Providers.Claude.Executable, &c.Providers.Opencode.Executable} {
 		if strings.ContainsRune(*exe, os.PathSeparator) || strings.HasPrefix(*exe, "~/") {
 			*exe = resolve(base, *exe)

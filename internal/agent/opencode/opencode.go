@@ -32,6 +32,7 @@ type Provider struct {
 	registry   *process.Registry
 	denyEnv    map[string]bool
 	configHome string
+	database   string
 
 	healthMu  sync.Mutex
 	healthAt  time.Time
@@ -49,12 +50,15 @@ func New(cfg *config.Config, registry *process.Registry) *Provider {
 		denyEnv:   cliutil.DenyToken(cfg),
 		healthTTL: 30 * time.Second,
 	}
+	base := cfg.Workers.StateDir
+	if base == "" {
+		base = filepath.Dir(cfg.Database.Path)
+	}
 	if *p.cfg.IsolateUserConfig {
-		base := cfg.Workers.StateDir
-		if base == "" {
-			base = filepath.Dir(cfg.Database.Path)
-		}
 		p.configHome = filepath.Join(base, "opencode-config-home")
+	}
+	if db := p.cfg.Database; db != "" && db != "shared" {
+		p.database = db
 	}
 	return p
 }
@@ -96,8 +100,14 @@ func (p *Provider) version(ctx context.Context) error {
 
 func (p *Provider) env() []string {
 	env := cliutil.Env(p.cfg.ExtraEnv, p.denyEnv)
+	env = cliutil.SetEnv(env, "OPENCODE_DISABLE_AUTOUPDATE", "1")
 	if p.configHome != "" {
 		env = cliutil.SetEnv(env, "XDG_CONFIG_HOME", p.configHome)
+		// opencode also reads Claude Code's ~/.claude/CLAUDE.md and skills.
+		env = cliutil.SetEnv(env, "OPENCODE_DISABLE_CLAUDE_CODE", "1")
+	}
+	if p.database != "" {
+		env = cliutil.SetEnv(env, "OPENCODE_DB", p.database)
 	}
 	return env
 }
@@ -124,9 +134,12 @@ func (p *Provider) Execute(ctx context.Context, req agent.ExecutionRequest, obs 
 	if err != nil {
 		return agent.ExecutionResult{ErrorCode: agent.ErrProviderUnavailable, ErrorMessage: "opencode executable not found"}, nil
 	}
-	if p.configHome != "" {
-		if err := os.MkdirAll(p.configHome, 0o700); err != nil {
-			return agent.ExecutionResult{ErrorCode: agent.ErrInternal, ErrorMessage: "cannot create isolated config directory"}, nil
+	for _, dir := range []string{p.configHome, dirOf(p.database)} {
+		if dir == "" {
+			continue
+		}
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return agent.ExecutionResult{ErrorCode: agent.ErrInternal, ErrorMessage: "cannot create opencode state directory"}, nil
 		}
 	}
 	if req.Timeout > 0 {
@@ -261,4 +274,11 @@ func CheckCLI(ctx context.Context, executable string, optional []string) (CheckR
 		}
 	}
 	return r, nil
+}
+
+func dirOf(path string) string {
+	if path == "" {
+		return ""
+	}
+	return filepath.Dir(path)
 }

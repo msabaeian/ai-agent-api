@@ -153,14 +153,26 @@ What the adapter does, based on real runs with opencode 2.4.1:
   server forces `share: disabled`, `autoupdate: false` and the step limit
   (`max_steps`). Denied tools are removed from the agent's toolset, so
   nothing waits for an approval.
-- The shipped profiles also deny `execute` (opencode's Code Mode). Without
-  that, a read-only agent could reach opencode's automation tools through
-  Code Mode and schedule a shell command.
+- The shipped profiles hide opencode's `execute` (Code Mode),
+  `automation_*`, `opencode_*`, `generate_*` (image/video generation) and
+  `skill` tools with a `tools` block. In a real test a read-only agent used
+  the automation tool to store a scheduled automation and renamed its
+  session; permission rules alone (`"automation": "deny"`) did not remove
+  those tools, the `tools` block does. Keep it in any custom profile.
+- Server jobs share your opencode database, because opencode keeps logins
+  (such as the Ollama Cloud sign-in) there, so their sessions appear in your
+  opencode session list. The optional `database` setting gives jobs their
+  own database, but only for models that authenticate with API keys.
+- opencode does not reject unknown or malformed config keys (it logs a
+  warning at most), so check a new profile by asking the agent to list its
+  tools.
 - Effort goes into the model as a variant (`ollama-cloud/glm-5.3#high`).
 - `--session` with an unknown `ses_…` ID silently starts a new session
   rather than failing, so a lost opencode session cannot be detected.
 - With `isolate_user_config` (default) your `~/.config/opencode` is hidden
-  from server runs. Logins live in the data directory and keep working.
+  from server runs and opencode does not read Claude Code's
+  `~/.claude/CLAUDE.md` or skills. Logins live in the data directory and
+  keep working.
 
 **Browser with opencode.** opencode cannot use the Claude in Chrome
 extension. `configs/opencode/browser.json` starts

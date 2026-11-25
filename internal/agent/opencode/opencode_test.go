@@ -239,3 +239,24 @@ func TestCheckCLI(t *testing.T) {
 		t.Fatalf("%+v %v", r, err)
 	}
 }
+
+func TestIsolationEnv(t *testing.T) {
+	p, cfg := newProvider(t, testutil.Options{})
+	for _, name := range []string{"OPENCODE_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_AUTOUPDATE", "XDG_CONFIG_HOME"} {
+		res, _ := p.Execute(context.Background(), request(cfg, "check FAKE_ENV="+name), nil)
+		if res.Failed() || !strings.Contains(res.Answer, name+"=set") {
+			t.Errorf("%s not set: %+v", name, res)
+		}
+	}
+	// Logins live in opencode's database, so the shared one is the default.
+	if res, _ := p.Execute(context.Background(), request(cfg, "FAKE_ENV=OPENCODE_DB"), nil); !strings.Contains(res.Answer, "OPENCODE_DB=unset") {
+		t.Fatalf("database set by default: %s", res.Answer)
+	}
+	p.database = filepath.Join(cfg.Workers.StateDir, "oc", "opencode.db")
+	if res, _ := p.Execute(context.Background(), request(cfg, "FAKE_ENV=OPENCODE_DB"), nil); !strings.Contains(res.Answer, "OPENCODE_DB=set") {
+		t.Fatalf("configured database not set: %s", res.Answer)
+	}
+	if _, err := os.Stat(filepath.Join(cfg.Workers.StateDir, "oc")); err != nil {
+		t.Fatalf("database dir: %v", err)
+	}
+}

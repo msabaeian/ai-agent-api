@@ -19,6 +19,14 @@
     "question": "deny",
     "external_directory": "deny",
     "doom_loop": "deny",
-    "execute": "deny"
+    "execute": "deny",
+    "automation": "deny"
+  },
+  "tools": {
+    "automation_*": false,
+    "opencode_*": false,
+    "execute": false,
+    "generate_*": false,
+    "skill": false
   }
 }
