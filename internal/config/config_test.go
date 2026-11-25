@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"encoding/json"
 
 	"gopkg.in/yaml.v3"
 	"os"
@@ -162,7 +163,7 @@ func TestOpencodeConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	v, ok := cfg.Provider(ProviderOpencode)
-	if !ok || v.PresetSessionID || v.CumulativeCost || v.MaxTurns != 100 || len(v.EffortLevels) != 4 || *cfg.Providers.Opencode.Standalone != true {
+	if !ok || v.PresetSessionID || v.CumulativeCost || v.MaxTurns != 100 || len(v.EffortLevels) != 4 {
 		t.Fatalf("view: %+v", v)
 	}
 	if got := cfg.PermissionProfiles["readonly"].PolicyFile(ProviderOpencode); got != filepath.Join(dir, "perm", "oc.json") {
@@ -183,5 +184,45 @@ func TestOpencodeConfig(t *testing.T) {
 	bad := strings.Replace(y, "perm/oc.json", "perm/oc-bad.json", 1)
 	if _, err := Parse([]byte(bad), filepath.Join(dir, "c.yaml")); err == nil {
 		t.Fatal("expected JSON object error")
+	}
+}
+
+func TestOpencodeDebugPortStaysLocal(t *testing.T) {
+	cases := map[string]bool{
+		`["npx","chrome-devtools-mcp@latest","--isolated"]`:                                     true,
+		`["npx","chrome-devtools-mcp@latest","--autoConnect"]`:                                  true,
+		`["npx","chrome-devtools-mcp@latest","--browserUrl","http://127.0.0.1:9222"]`:           true,
+		`["npx","chrome-devtools-mcp@latest","--browser-url=http://localhost:9222"]`:            true,
+		`["npx","chrome-devtools-mcp@latest","--browserUrl","http://192.168.1.5:9222"]`:         false,
+		`["npx","chrome-devtools-mcp@latest","--wsEndpoint=ws://example.com:9222/devtools"]`:    false,
+		`["npx","chrome-devtools-mcp@latest","--chromeArg=--remote-debugging-address=0.0.0.0"]`: false,
+	}
+	for cmd, ok := range cases {
+		var args []any
+		if err := json.Unmarshal([]byte(cmd), &args); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkDebugPortArgs(args); (err == nil) != ok {
+			t.Errorf("%s: err=%v", cmd, err)
+		}
+	}
+}
+
+func TestOpencodeBaseConfigModels(t *testing.T) {
+	dir, base := writeFixture(t)
+	if err := os.WriteFile(filepath.Join(dir, "perm", "oc.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "perm", "ollama.json"), []byte(`{"provider":{"ollama":{"models":{"glm-5.3:cloud":{}}}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	y := strings.Replace(base, "    settings: perm/ro.json\n", "    settings: perm/ro.json\n    opencode_config: perm/oc.json\n", 1) +
+		"providers:\n  opencode:\n    enabled: true\n    base_config: perm/ollama.json\n    default_model: ollama/glm-5.3:cloud\n    allowed_models: [ollama/glm-5.3:cloud, anthropic/claude-sonnet-5-5]\n"
+	if _, err := Parse([]byte(y), filepath.Join(dir, "c.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	bad := strings.Replace(y, "[ollama/glm-5.3:cloud, ", "[ollama/glm-5.3:cloud, ollama/missing:cloud, ", 1)
+	if _, err := Parse([]byte(bad), filepath.Join(dir, "c.yaml")); err == nil || !strings.Contains(err.Error(), "missing:cloud") {
+		t.Fatalf("expected missing model error, got %v", err)
 	}
 }

@@ -18,12 +18,12 @@ import (
 
 func TestBuildArgs(t *testing.T) {
 	req := agent.ExecutionRequest{Model: "anthropic/claude-sonnet-5-5", Prompt: "hi", Effort: "high"}
-	opt := ArgOptions{Agent: "build", Standalone: true}
+	opt := ArgOptions{Agent: "build"}
 	args, err := BuildArgs(req, opt)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "run --standalone --format json --model anthropic/claude-sonnet-5-5 --agent build --variant high"
+	want := "run --standalone --format json --model anthropic/claude-sonnet-5-5#high --agent build"
 	if got := strings.Join(args, " "); got != want {
 		t.Fatalf("args:\n got %s\nwant %s", got, want)
 	}
@@ -34,13 +34,13 @@ func TestBuildArgs(t *testing.T) {
 		t.Fatalf("resume args: %s", got)
 	}
 	for _, bad := range []agent.ExecutionRequest{
-		{Model: "--x"}, {Model: "a/b", Effort: "-v"}, {Model: "a/b", Resume: true},
+		{Model: "--x"}, {Model: "a/b", Effort: "-v"}, {Model: "a/b", Effort: "x#y"}, {Model: "a/b#c"}, {Model: "a/b", Resume: true},
 	} {
 		if _, err := BuildArgs(bad, ArgOptions{}); err == nil {
 			t.Errorf("accepted %+v", bad)
 		}
 	}
-	if fl := FlagsInUse(ArgOptions{Agent: "build", Standalone: true}, true); len(fl) != 3 {
+	if fl := FlagsInUse(ArgOptions{Agent: "build"}, true); len(fl) != 2 {
 		t.Fatalf("flags %v", fl)
 	}
 }
@@ -48,7 +48,9 @@ func TestBuildArgs(t *testing.T) {
 func TestConfigContentForcesServerKeys(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "p.json")
 	_ = os.WriteFile(p, []byte(`{"share":"auto","autoupdate":true,"agent":{"build":{"steps":999,"temperature":0.1}},"permission":{"edit":"deny"}}`), 0o600)
-	s, err := ConfigContent(p, "build", 7)
+	base := filepath.Join(t.TempDir(), "b.json")
+	_ = os.WriteFile(base, []byte(`{"provider":{"ollama":{"options":{"baseURL":"http://localhost:11434/v1"}}},"agent":{"build":{"temperature":0.9,"top_p":0.5}}}`), 0o600)
+	s, err := ConfigContent(base, p, "build", 7)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +58,7 @@ func TestConfigContentForcesServerKeys(t *testing.T) {
 	_ = json.Unmarshal([]byte(s), &m)
 	b := m["agent"].(map[string]any)["build"].(map[string]any)
 	if m["share"] != "disabled" || m["autoupdate"] != false || b["steps"].(float64) != 7 || b["temperature"].(float64) != 0.1 ||
-		m["permission"].(map[string]any)["edit"] != "deny" {
+		m["permission"].(map[string]any)["edit"] != "deny" || b["top_p"].(float64) != 0.5 || m["provider"] == nil {
 		t.Fatalf("content: %s", s)
 	}
 }
@@ -86,6 +88,13 @@ func TestStreamParsing(t *testing.T) {
 	s.Feed([]byte(`{"type":"error","sessionID":"ses_1","error":{"name":"APIError","data":{"message":"slow down","statusCode":429}}}`))
 	if s.ErrName != "APIError" || classify(s.ErrName, s.ErrStatus, s.ErrMessage) != agent.ErrRateLimited {
 		t.Fatalf("error: %+v", s)
+	}
+	// Shape observed on opencode 2.4.1.
+	var s2 Stream
+	s2.Feed([]byte(`{"type":"retry","sessionID":"ses_2","attempt":2,"error":{"type":"provider.transport","message":"ECONNREFUSED"}}`))
+	s2.Feed([]byte(`{"type":"error","timestamp":1,"sessionID":"ses_2","error":{"type":"provider.no-route","message":"Model unavailable: ollama/glm-5.3:cloud"}}`))
+	if s2.Retries != 1 || s2.ErrName != "provider.no-route" || classify(s2.ErrName, 0, s2.ErrMessage) != agent.ErrModelUnavailable {
+		t.Fatalf("2.4.1 error: %+v", s2)
 	}
 }
 
@@ -138,7 +147,7 @@ func TestExecuteNewAndResume(t *testing.T) {
 	if !strings.HasPrefix(observed, "ses_") || res.NativeSessionID != observed {
 		t.Fatalf("observed %q res %q", observed, res.NativeSessionID)
 	}
-	for _, want := range []string{"RED-5", "variant=max", "agent=build", "standalone=on", "AGENT_API_TOKEN=unset"} {
+	for _, want := range []string{"RED-5", "variant=max", "agent=build", "standalone=on", "AGENT_API_TOKEN=unset", "(model anthropic/claude-sonnet-5-5)"} {
 		if !strings.Contains(res.Answer, want) {
 			t.Errorf("answer missing %q: %s", want, res.Answer)
 		}
@@ -162,10 +171,13 @@ func TestExecuteNewAndResume(t *testing.T) {
 func TestExecuteFailures(t *testing.T) {
 	p, cfg := newProvider(t, testutil.Options{})
 	cases := map[string]string{
-		"FAKE_ERROR=ProviderAuthError":        agent.ErrAuthenticationRequired,
-		"FAKE_ERROR=APIError FAKE_STATUS=429": agent.ErrRateLimited,
-		"FAKE_NO_SESSION":                     agent.ErrInvalidProviderOutput,
-		"FAKE_EXIT=3":                         agent.ErrProcessFailed,
+		"FAKE_OLDERROR=ProviderAuthError":        agent.ErrAuthenticationRequired,
+		"FAKE_OLDERROR=APIError FAKE_STATUS=429": agent.ErrRateLimited,
+		"FAKE_ERROR=provider.no-route":           agent.ErrModelUnavailable,
+		"FAKE_ERROR=provider.transport":          agent.ErrProviderUnavailable,
+		"FAKE_MAX_STEPS":                         agent.ErrMaxTurns,
+		"FAKE_NO_SESSION":                        agent.ErrInvalidProviderOutput,
+		"FAKE_EXIT=3":                            agent.ErrProcessFailed,
 	}
 	for prompt, want := range cases {
 		res, _ := p.Execute(context.Background(), request(cfg, prompt), nil)
@@ -178,10 +190,11 @@ func TestExecuteFailures(t *testing.T) {
 	if res, _ := p.Execute(context.Background(), req, nil); res.ErrorCode != agent.ErrMaxTurns {
 		t.Errorf("tools only: %s", res.ErrorCode)
 	}
+	// opencode 2.4.1 creates an unknown ses_ session instead of failing.
 	req = request(cfg, "hello")
 	req.Resume, req.NativeSessionID = true, "ses_missing"
-	if res, _ := p.Execute(context.Background(), req, nil); res.ErrorCode != agent.ErrSessionNotFound {
-		t.Errorf("missing session: %s %s", res.ErrorCode, res.ErrorMessage)
+	if res, _ := p.Execute(context.Background(), req, nil); res.Failed() || res.NativeSessionID != "ses_missing" {
+		t.Errorf("unknown session: %+v", res)
 	}
 	req = request(cfg, "x")
 	req.Model = "sonnet"

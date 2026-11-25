@@ -1,6 +1,11 @@
 {
   "permission": {
-    "read": { "*": "allow", "*.env": "deny", "*.env.*": "deny", "*.env.example": "allow" },
+    "read": {
+      "*": "allow",
+      "*.env": "deny",
+      "*.env.*": "deny",
+      "*.env.example": "allow"
+    },
     "glob": "allow",
     "grep": "allow",
     "lsp": "allow",
@@ -23,6 +28,7 @@
     "websearch": "deny",
     "question": "deny",
     "external_directory": "deny",
-    "doom_loop": "deny"
+    "doom_loop": "deny",
+    "execute": "deny"
   }
 }

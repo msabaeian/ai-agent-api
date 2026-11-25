@@ -18,6 +18,9 @@ import (
 	"github.com/msabawellis/go-ai-agent/internal/process"
 )
 
+// maxStepsText is what opencode 2.4.1 answers when the step limit ends a run.
+const maxStepsText = "Maximum steps for this agent have been reached"
+
 // Name is the provider identifier.
 const Name = config.ProviderOpencode
 
@@ -113,7 +116,7 @@ func (p *Provider) Execute(ctx context.Context, req agent.ExecutionRequest, obs 
 	if err != nil {
 		return agent.ExecutionResult{ErrorCode: agent.ErrInternal, ErrorMessage: err.Error()}, nil
 	}
-	content, err := ConfigContent(policy, p.cfg.Agent, req.MaxTurns)
+	content, err := ConfigContent(p.cfg.BaseConfig, policy, p.cfg.Agent, req.MaxTurns)
 	if err != nil {
 		return agent.ExecutionResult{ErrorCode: agent.ErrProfileRevoked, ErrorMessage: err.Error()}, nil
 	}
@@ -206,7 +209,7 @@ func (p *Provider) buildResult(ctx context.Context, req agent.ExecutionRequest, 
 		return fail(agent.ErrInvalidProviderOutput, fmt.Sprintf("no session ID in output (%d lines, %d malformed)", s.Lines, s.Malformed))
 	}
 	answer := s.Answer()
-	if s.LastReason == "tool-calls" && s.Steps >= req.MaxTurns {
+	if s.LastReason == "tool-calls" && s.Steps >= req.MaxTurns || strings.Contains(answer, maxStepsText) {
 		return fail(agent.ErrMaxTurns, "the agent reached the step limit")
 	}
 	if strings.TrimSpace(answer) == "" {

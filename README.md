@@ -111,13 +111,13 @@ retained for `storage.idempotency_retention` (24h default) and then purged.
 
 | | Claude Code (`claude`) | opencode (`opencode`) |
 |---|---|---|
-| Status | Verified on macOS with CLI 2.1.325 | **Unverified**: built from the opencode docs, tested with a fake CLI |
-| Command | `claude -p --output-format stream-json …` | `opencode run --format json …` |
-| Models | Aliases: `opus`, `sonnet`, `haiku` | `provider/model`, e.g. `anthropic/claude-sonnet-5-5` |
+| Status | Verified on macOS with CLI 2.1.325 | CLI behaviour checked on macOS with opencode 2.4.1 and Ollama Cloud |
+| Command | `claude -p --output-format stream-json …` | `opencode run --standalone --format json …` |
+| Models | Aliases: `opus`, `sonnet`, `haiku` | `provider/model` as `opencode models` prints it, e.g. `ollama-cloud/glm-5.3` |
 | Native session | Server picks the UUID (`--session-id`), resumes with `--resume` | opencode reports `ses_…` on its first event; resumes with `--session` |
-| Effort | `--effort low\|medium\|high\|xhigh\|max` | `--variant <level>` (provider-specific) |
+| Effort | `--effort low\|medium\|high\|xhigh\|max` | Model variant: `--model provider/model#high` |
 | Permissions | Profile `settings` file (`--settings`, `dontAsk`) | Profile `opencode_config` JSON (`permission` rules) merged via `OPENCODE_CONFIG_CONTENT` |
-| Browser | Claude in Chrome extension (`--chrome`), tabs closed after the job | A browser MCP server from the profile (Playwright MCP by default) with a temporary profile; the browser closes when the job ends |
+| Browser | Claude in Chrome extension (`--chrome`) in your Chrome, tabs closed after the job | chrome-devtools-mcp starts a separate headless Chrome with a throwaway profile; it exits with the job, so no tabs stay open |
 | Cost | Running session total; the server stores the per-job difference | Sum of each step's cost in the run |
 
 **Effort.** `POST /sessions` takes an optional `"effort"`. It applies to every
@@ -134,28 +134,47 @@ curl -sS http://127.0.0.1:8080/sessions \
   -d '{"provider":"claude","model":"opus","effort":"high","prompt":"Find the flaky test"}'
 ```
 
-**Turning on opencode.** Install opencode on the execution account, log in
-(`opencode auth login`) or pass API keys through `providers.opencode.extra_env`,
-then set `providers.opencode.enabled: true` with the models `opencode models`
-prints. Each profile needs an `opencode_config` file to be usable with
-opencode (examples in [`configs/opencode/`](configs/opencode)). Run
-`agent-server check-cli` and one test job before relying on it. The server
-always forces `share: disabled`, `autoupdate: false` and the step limit, and
-by default hides your global opencode config from server runs
-(`isolate_user_config`). These opencode details still need checking on a
-real install:
+**Turning on opencode.** Install opencode 2.x on the execution account, log
+in (`opencode auth login`, for example Ollama Cloud) or pass API keys through
+`providers.opencode.extra_env`, then set `providers.opencode.enabled: true`
+with model IDs exactly as `opencode models` prints them. Ollama Cloud models
+use opencode's built-in `ollama-cloud` provider, so Ollama's `glm-5.3:cloud`
+is `ollama-cloud/glm-5.3` (no local Ollama needed). Each profile needs an
+`opencode_config` file to be usable with opencode (examples in
+[`configs/opencode/`](configs/opencode)). Run `agent-server check-cli` after
+installing or upgrading.
 
-- the exact `--format json` event shapes (`step_start`, `text`, `tool_use`, `step_finish`, `error`);
-- that a piped prompt is read from stdin (otherwise set `prompt_via: argument`);
-- `--standalone` (opencode 2.x; set `standalone: false` on 1.x) and `--variant` names per model provider;
-- that permission rules set to `ask` are rejected in `opencode run` (the shipped profiles only use `allow` and `deny`).
+What the adapter does, based on real runs with opencode 2.4.1:
+
+- It always passes `--standalone`. Plain `opencode run` hands the job to
+  opencode's shared background service, which ignores the server's config:
+  permission rules were not enforced in that mode.
+- The profile's config is merged into `OPENCODE_CONFIG_CONTENT`, and the
+  server forces `share: disabled`, `autoupdate: false` and the step limit
+  (`max_steps`). Denied tools are removed from the agent's toolset, so
+  nothing waits for an approval.
+- The shipped profiles also deny `execute` (opencode's Code Mode). Without
+  that, a read-only agent could reach opencode's automation tools through
+  Code Mode and schedule a shell command.
+- Effort goes into the model as a variant (`ollama-cloud/glm-5.3#high`).
+- `--session` with an unknown `ses_…` ID silently starts a new session
+  rather than failing, so a lost opencode session cannot be detected.
+- With `isolate_user_config` (default) your `~/.config/opencode` is hidden
+  from server runs. Logins live in the data directory and keep working.
 
 **Browser with opencode.** opencode cannot use the Claude in Chrome
-extension. `configs/opencode/browser.json` starts Playwright MCP
-(`npx @playwright/mcp@latest --isolated`) for each job, which opens its own
-browser window with a throwaway profile: it does not see your tabs or
-sign-ins, and the window closes when the job ends. It needs Node.js. Config
-validation rejects an opencode browser profile without an `mcp` server.
+extension. `configs/opencode/browser.json` starts
+[chrome-devtools-mcp](https://developer.chrome.com/docs/devtools/agents/get-started/configuration)
+with `--isolated --headless` for each job. That is a separate Chrome with a
+throwaway profile, not your own Chrome: it does not see your tabs or
+sign-ins, it is driven over a pipe (no debugging port), and it exits with the
+job, so its tabs cannot stay open. Remove `--headless` to watch it. It needs
+Node.js and Chrome. chrome-devtools-mcp can instead attach to your own
+Chrome (`--autoConnect`), but that mode is not shipped: it would act in your
+real tabs and accounts. Config validation rejects an opencode browser profile
+without an `mcp` server, and any MCP argument that would put Chrome's
+debugging port on a non-loopback address (`--remote-debugging-address`, or a
+`--browserUrl`/`--wsEndpoint` to another host).
 
 ## Configuration
 

@@ -1,9 +1,18 @@
 {
   "mcp": {
-    "playwright": {
+    "chrome-devtools": {
       "type": "local",
-      "command": ["npx", "-y", "@playwright/mcp@latest", "--isolated"],
+      "command": [
+        "npx",
+        "-y",
+        "chrome-devtools-mcp@latest",
+        "--isolated",
+        "--headless"
+      ],
       "enabled": true,
+      "environment": {
+        "CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS": "1"
+      },
       "timeout": 60000
     }
   },
@@ -21,6 +30,7 @@
     "websearch": "deny",
     "question": "deny",
     "external_directory": "deny",
-    "doom_loop": "deny"
+    "doom_loop": "deny",
+    "execute": "deny"
   }
 }

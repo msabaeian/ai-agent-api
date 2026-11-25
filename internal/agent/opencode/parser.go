@@ -20,9 +20,13 @@ type Event struct {
 			Reasoning int64 `json:"reasoning"`
 		} `json:"tokens"`
 	} `json:"part"`
+	// Error appears in two shapes: {"type","message"} (observed on 2.4.1)
+	// and {"name","data":{"message","statusCode"}} (documented for 1.x).
 	Error *struct {
-		Name string `json:"name"`
-		Data struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+		Name    string `json:"name"`
+		Data    struct {
 			Message    string `json:"message"`
 			StatusCode int    `json:"statusCode"`
 		} `json:"data"`
@@ -43,6 +47,7 @@ type Stream struct {
 	ErrStatus    int
 	Lines        int
 	Malformed    int
+	Retries      int
 
 	cur  []string
 	last string
@@ -90,10 +95,12 @@ func (s *Stream) Feed(line []byte) string {
 			}
 		}
 		s.flush()
+	case "retry":
+		s.Retries++
 	case "error":
 		if e := ev.Error; e != nil {
-			s.ErrName = e.Name
-			s.ErrMessage = e.Data.Message
+			s.ErrName = firstSet(e.Type, e.Name, "error")
+			s.ErrMessage = firstSet(e.Message, e.Data.Message)
 			s.ErrStatus = e.Data.StatusCode
 		} else {
 			s.ErrName = "error"
@@ -112,4 +119,13 @@ func (s *Stream) flush() {
 func (s *Stream) Answer() string {
 	s.flush()
 	return s.last
+}
+
+func firstSet(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }

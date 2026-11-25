@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -127,13 +128,11 @@ type OpencodeConfig struct {
 	ExtraEnv       []string `yaml:"extra_env"`
 	// HealthCheckTimeout bounds `opencode --version` in readiness checks.
 	HealthCheckTimeout Duration `yaml:"health_check_timeout"`
-	// EffortLevels are passed through as --variant (provider-specific
-	// reasoning effort). Empty disables effort for opencode.
+	// EffortLevels are passed as the model variant (--model
+	// provider/model#level, provider-specific reasoning effort). Empty
+	// disables effort for opencode.
 	EffortLevels  []string `yaml:"effort_levels"`
 	DefaultEffort string   `yaml:"default_effort"`
-	// Standalone passes --standalone so each run uses a private server that
-	// ends with the process (opencode 2.x). Set false for 1.x.
-	Standalone *bool `yaml:"standalone"`
 	// IsolateUserConfig points XDG_CONFIG_HOME at an empty server-owned
 	// directory (opencode-config-home under workers.state_dir, or next to
 	// the database) so the account's global opencode config (plugins, MCP
@@ -143,6 +142,10 @@ type OpencodeConfig struct {
 	// PromptVia is how the prompt reaches the CLI: stdin (default) or
 	// argument (passed after --).
 	PromptVia string `yaml:"prompt_via"`
+	// BaseConfig is a server-owned opencode JSON config merged under every
+	// profile's opencode_config, typically "provider" definitions such as
+	// Ollama (needed because isolate_user_config hides the global config).
+	BaseConfig string `yaml:"base_config"`
 }
 
 // ClaudeConfig configures the Claude Code CLI adapter.
@@ -439,10 +442,6 @@ func (c *Config) applyDefaults() {
 	if oc.EffortLevels == nil {
 		oc.EffortLevels = []string{"low", "medium", "high", "max"}
 	}
-	if oc.Standalone == nil {
-		t := true
-		oc.Standalone = &t
-	}
 	if oc.IsolateUserConfig == nil {
 		t := true
 		oc.IsolateUserConfig = &t
@@ -480,6 +479,7 @@ func (c *Config) resolvePaths(base string) error {
 	c.Storage.RawOutputDir = resolve(base, c.Storage.RawOutputDir)
 	c.Auth.TokenFile = resolve(base, c.Auth.TokenFile)
 	// The executable may be a bare name looked up in PATH at execution time.
+	c.Providers.Opencode.BaseConfig = resolve(base, c.Providers.Opencode.BaseConfig)
 	for _, exe := range []*string{&c.Providers.Claude.Executable, &c.Providers.Opencode.Executable} {
 		if strings.ContainsRune(*exe, os.PathSeparator) || strings.HasPrefix(*exe, "~/") {
 			*exe = resolve(base, *exe)
@@ -621,6 +621,15 @@ func (c *Config) Validate() error {
 			add("providers.opencode.prompt_via must be stdin or argument")
 		}
 		checkEffort("providers.opencode", oc.EffortLevels, oc.DefaultEffort, add)
+		if oc.BaseConfig != "" {
+			if err := checkOpencodeJSON(oc.BaseConfig, false); err != nil {
+				add("providers.opencode.base_config: %v", err)
+			} else {
+				for _, m := range missingModels(oc.BaseConfig, oc.AllowedModels) {
+					add("providers.opencode.allowed_models: %q is not defined in base_config", m)
+				}
+			}
+		}
 	}
 	if !*cl.Enabled && !*oc.Enabled {
 		add("at least one provider must be enabled")
@@ -659,7 +668,7 @@ func (c *Config) Validate() error {
 			}
 		}
 		if prof.OpencodeConfig != "" {
-			if err := checkJSONObject(prof.OpencodeConfig, prof.Browser); err != nil {
+			if err := checkOpencodeJSON(prof.OpencodeConfig, prof.Browser); err != nil {
 				add("permission_profiles.%s.opencode_config: %v", name, err)
 			}
 		}
@@ -720,24 +729,113 @@ func checkEffort(prefix string, levels []string, def string, add func(string, ..
 	}
 }
 
-// checkJSONObject verifies an opencode config fragment. A browser profile
+// checkOpencodeJSON verifies an opencode config fragment. A browser profile
 // must define at least one MCP server: opencode reaches a browser only
-// through one (for example Playwright MCP).
-func checkJSONObject(path string, browser bool) error {
-	b, err := os.ReadFile(path)
+// through one (for example chrome-devtools-mcp). MCP commands must never
+// expose or reach a browser debugging port off this machine.
+func checkOpencodeJSON(path string, browser bool) error {
+	m, err := readJSONObject(path)
 	if err != nil {
-		return errors.New("must be an existing file")
+		return err
 	}
-	var m map[string]any
-	if err := json.Unmarshal(b, &m); err != nil {
-		return errors.New("must contain a JSON object")
+	mcp, _ := m["mcp"].(map[string]any)
+	if browser && len(mcp) == 0 {
+		return errors.New("a browser profile must define a browser MCP server under \"mcp\"")
 	}
-	if browser {
-		if mcp, _ := m["mcp"].(map[string]any); len(mcp) == 0 {
-			return errors.New("a browser profile must define a browser MCP server under \"mcp\"")
+	for name, raw := range mcp {
+		srv, _ := raw.(map[string]any)
+		cmd, _ := srv["command"].([]any)
+		if err := checkDebugPortArgs(cmd); err != nil {
+			return fmt.Errorf("mcp.%s: %w", name, err)
 		}
 	}
 	return nil
+}
+
+func readJSONObject(path string) (map[string]any, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, errors.New("must be an existing file")
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, errors.New("must contain a JSON object")
+	}
+	return m, nil
+}
+
+// checkDebugPortArgs rejects MCP browser arguments that would bind Chrome's
+// remote debugging port to a non-loopback address or connect to a browser
+// on another host.
+func checkDebugPortArgs(cmd []any) error {
+	args := make([]string, 0, len(cmd))
+	for _, a := range cmd {
+		s, _ := a.(string)
+		args = append(args, s)
+	}
+	for i, a := range args {
+		flag, val, hasVal := strings.Cut(a, "=")
+		next := func() string {
+			if hasVal {
+				return val
+			}
+			if i+1 < len(args) {
+				return args[i+1]
+			}
+			return ""
+		}
+		switch strings.TrimLeft(flag, "-") {
+		case "remote-debugging-address":
+			return errors.New("--remote-debugging-address is not allowed; the debugging port must stay on localhost")
+		case "chromeArg", "chrome-arg":
+			if strings.Contains(next(), "remote-debugging-address") {
+				return errors.New("--remote-debugging-address is not allowed; the debugging port must stay on localhost")
+			}
+		case "browserUrl", "browser-url", "u", "wsEndpoint", "ws-endpoint", "w", "cdp-endpoint", "cdpEndpoint":
+			if !loopbackURL(next()) {
+				return fmt.Errorf("%s must point at 127.0.0.1, ::1 or localhost", flag)
+			}
+		}
+	}
+	return nil
+}
+
+func loopbackURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	if u.Hostname() == "localhost" {
+		return true
+	}
+	ip, err := netip.ParseAddr(u.Hostname())
+	return err == nil && ip.IsLoopback()
+}
+
+// missingModels returns allowed provider/model IDs whose provider is defined
+// in the opencode config file but whose model is not listed there.
+func missingModels(path string, allowed []string) []string {
+	m, err := readJSONObject(path)
+	if err != nil {
+		return nil
+	}
+	providers, _ := m["provider"].(map[string]any)
+	var out []string
+	for _, id := range allowed {
+		prov, model, ok := strings.Cut(id, "/")
+		if !ok {
+			continue
+		}
+		p, defined := providers[prov].(map[string]any)
+		if !defined {
+			continue
+		}
+		models, _ := p["models"].(map[string]any)
+		if _, ok := models[model]; !ok {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // validModelPath accepts provider/model identifiers: parts of letters,

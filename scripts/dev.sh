@@ -78,8 +78,8 @@ providers:
   opencode:
     enabled: false
     executable: opencode
-    default_model: anthropic/claude-sonnet-5-5
-    allowed_models: [anthropic/claude-sonnet-5-5, anthropic/claude-opus-5-5]
+    default_model: ollama-cloud/glm-5.3
+    allowed_models: [ollama-cloud/glm-5.3, ollama-cloud/deepseek-v4.1-flash, ollama-cloud/hy4]
     browser_enabled: false
 projects:
   general: $WORKSPACE

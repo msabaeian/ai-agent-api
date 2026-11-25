@@ -10,10 +10,12 @@ import (
 // normalized error code. Unknown evidence gives PROCESS_FAILED.
 func classify(name string, status int, texts ...string) string {
 	switch name {
-	case "ProviderAuthError":
+	case "ProviderAuthError", "provider.auth":
 		return agent.ErrAuthenticationRequired
-	case "ProviderModelNotFoundError", "ModelNotFoundError":
+	case "ProviderModelNotFoundError", "ModelNotFoundError", "provider.no-route":
 		return agent.ErrModelUnavailable
+	case "provider.transport":
+		return agent.ErrProviderUnavailable
 	}
 	switch status {
 	case 401, 403:
@@ -35,9 +37,9 @@ func classify(name string, status int, texts ...string) string {
 		return agent.ErrSessionNotFound
 	case has("api key", "unauthorized", "not authenticated", "auth login", "authentication"):
 		return agent.ErrAuthenticationRequired
-	case has("rate limit", "rate_limit", "too many requests", "usage limit"):
+	case has("rate limit", "rate_limit", "too many requests", "usage limit", "quota"):
 		return agent.ErrRateLimited
-	case has("model") && has("not found", "not available", "unknown model", "does not exist"):
+	case has("model unavailable") || has("model") && has("not found", "not available", "unknown model", "does not exist"):
 		return agent.ErrModelUnavailable
 	case has("permission") && has("denied", "rejected", "not allowed"):
 		return agent.ErrPermissionDenied

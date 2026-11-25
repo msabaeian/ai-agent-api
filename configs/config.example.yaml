@@ -177,10 +177,12 @@ providers:
     default_effort: ""
 
   # opencode (https://opencode.ai) as a second agent CLI, run as
-  # `opencode run --format json`. UNVERIFIED: built from the opencode docs
-  # and tested with a fake CLI only; run `agent-server check-cli` and a test
-  # job first. Log in once on the execution account (`opencode auth login`)
-  # or pass API keys through extra_env.
+  # `opencode run --standalone --format json`. Checked with opencode 2.4.1
+  # and Ollama Cloud models. Log in once on the execution account
+  # (`opencode auth login`, for example Ollama Cloud) or pass API keys
+  # through extra_env. --standalone is always passed: without it opencode
+  # sends the job to its shared background service, which ignores the
+  # server's permission rules.
   opencode:
     # Turn the provider on. true or false. Default: false
     enabled: false
@@ -188,10 +190,12 @@ providers:
     executable: opencode
     # Model used when a client omits "model", in provider/model form. Must
     # be listed in allowed_models. Required when enabled.
-    default_model: anthropic/claude-sonnet-5-5
-    # Models clients may request (provider/model, as `opencode models`
-    # prints them). Required when enabled.
-    allowed_models: [anthropic/claude-sonnet-5-5, anthropic/claude-opus-5-5]
+    default_model: ollama-cloud/glm-5.3
+    # Models clients may request, exactly as `opencode models` prints them.
+    # Ollama Cloud models use opencode's built-in ollama-cloud provider
+    # (Ollama's "glm-5.3:cloud" is "ollama-cloud/glm-5.3" here).
+    # Required when enabled.
+    allowed_models: [ollama-cloud/glm-5.3, ollama-cloud/deepseek-v4.1-flash, ollama-cloud/hy4]
     # opencode agent passed with --agent. Default: build
     agent: build
     # Maximum tool-use steps per job (the agent's "steps" option). Default: 100
@@ -202,10 +206,11 @@ providers:
     max_stderr_bytes: 262144
     # Allow browser profiles. opencode cannot use the Claude in Chrome
     # extension; it drives a browser through the MCP server that the
-    # profile's opencode_config defines (configs/opencode/browser.json uses
-    # Playwright MCP with a temporary browser profile, so nothing you are
-    # signed in to is visible, and the browser closes when the job ends).
-    # Needs Node.js (npx). true or false. Default: false
+    # profile's opencode_config defines. configs/opencode/browser.json runs
+    # chrome-devtools-mcp with --isolated --headless: a separate Chrome with
+    # a throwaway profile (none of your tabs or sign-ins), controlled over a
+    # pipe rather than a network port, that exits with the job, so its tabs
+    # never stay open. Needs Node.js (npx) and Chrome. Default: false
     browser_enabled: false
     # Extra environment variable names passed through, for example
     # [ANTHROPIC_API_KEY, OPENAI_API_KEY]. The API token variable is never
@@ -213,16 +218,12 @@ providers:
     extra_env: []
     # Timeout for `opencode --version` in readiness checks. Default: 15s
     health_check_timeout: 15s
-    # Effort levels, passed as --variant (opencode's provider-specific
-    # reasoning effort; which names work depends on the model's provider).
-    # [] turns effort off. Default: [low, medium, high, max]
+    # Effort levels, sent as the model variant (--model provider/model#high;
+    # which names work depends on the model's provider). [] turns effort
+    # off. Default: [low, medium, high, max]
     effort_levels: [low, medium, high, max]
-    # Effort used when a client omits it; "" sends no --variant. Default: ""
+    # Effort used when a client omits it; "" sends no variant. Default: ""
     default_effort: ""
-    # Pass --standalone so each job runs its own private opencode server that
-    # stops with the job (opencode 2.x). Set false on opencode 1.x, which
-    # has no such flag. Default: true
-    standalone: true
     # Point XDG_CONFIG_HOME at an empty server-owned folder so your global
     # opencode config (plugins, MCP servers, permissions) does not apply to
     # server jobs. Logins are stored elsewhere and keep working. Default: true
@@ -230,6 +231,12 @@ providers:
     # How the prompt is passed: stdin or argument (after --). Arguments are
     # visible to other local users in the process list. Default: stdin
     prompt_via: stdin
+    # Optional server-owned opencode JSON merged under every profile's
+    # opencode_config, for providers opencode does not know built in (for
+    # example a local Ollama at http://127.0.0.1:11434/v1). Each allowed
+    # model of a provider defined here must be listed in its "models".
+    # Default: unset
+    # base_config: /etc/agent-server/opencode/providers.json
 
 # Workspaces clients can choose by name. The value is an existing directory;
 # symlinks are resolved at startup and the agent runs with it as its working

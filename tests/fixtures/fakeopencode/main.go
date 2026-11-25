@@ -3,8 +3,10 @@
 // Directives in the prompt change its behaviour:
 //
 //	FAKE_SLEEP=2s     wait before answering (honours SIGTERM)
-//	FAKE_ERROR=Name   emit an error event with this error name
-//	FAKE_STATUS=429   HTTP status code for FAKE_ERROR
+//	FAKE_ERROR=type   emit an error event {"type":type,"message":...} (2.4.1 shape)
+//	FAKE_OLDERROR=N   emit a 1.x-style error event {"name":N,"data":{...}}
+//	FAKE_STATUS=429   HTTP status code for FAKE_OLDERROR
+//	FAKE_MAX_STEPS    answer with the 2.4.1 step-limit message
 //	FAKE_EXIT=3       exit with this status at the end
 //	FAKE_ENV=NAME     report whether NAME is set
 //	FAKE_NO_SESSION   omit sessionID from every event
@@ -63,8 +65,6 @@ func parse(args []string) (opts, error) {
 			o.session, err = val()
 		case "--agent":
 			o.agent, err = val()
-		case "--variant":
-			o.variant, err = val()
 		case "--standalone":
 			o.standalone = true
 		case "--":
@@ -99,7 +99,7 @@ func run(args []string) int {
 		return 0
 	}
 	if len(args) == 2 && args[0] == "run" && args[1] == "--help" {
-		fmt.Println("opencode run [message..]\n  -c, --continue\n  -s, --session\n  -m, --model\n  --agent\n  --format\n  --variant\n  --standalone\n  --auto")
+		fmt.Println("opencode run [flags] [<message...>]\n  --continue, -c\n  --session, -s string\n  --model, -m string  Model to use in the format provider/model#variant\n  --agent string\n  --format choice\n  --auto\nGLOBAL FLAGS (also accepted after run)\n  --standalone")
 		return 0
 	}
 	o, err := parse(args)
@@ -115,6 +115,9 @@ func run(args []string) int {
 	if strings.TrimSpace(prompt) == "" {
 		fmt.Fprintln(os.Stderr, "Error: You must provide a message")
 		return 1
+	}
+	if m, v, ok := strings.Cut(o.model, "#"); ok {
+		o.model, o.variant = m, v
 	}
 	if o.format != "json" || o.model == "" {
 		fmt.Fprintln(os.Stderr, "Error: test fake needs --format json and --model")
@@ -134,12 +137,13 @@ func run(args []string) int {
 	id := o.session
 	var history []byte
 	if id != "" {
-		h, err := os.ReadFile(filepath.Join(state, id+".log"))
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "Error: Session not found: "+id)
+		if !strings.HasPrefix(id, "ses") {
+			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"type": "error", "sessionID": "",
+				"error": map[string]any{"type": "unknown", "message": "Expected a string starting with \"ses\""}})
 			return 1
 		}
-		history = h
+		// Like 2.4.1, an unknown ses_ ID creates that session.
+		history, _ = os.ReadFile(filepath.Join(state, id+".log"))
 	} else {
 		id = newID()
 	}
@@ -167,7 +171,12 @@ func run(args []string) int {
 		dur, _ := time.ParseDuration(v)
 		time.Sleep(dur)
 	}
-	if name := d["ERROR"]; name != "" {
+	if typ := d["ERROR"]; typ != "" {
+		_ = enc.Encode(map[string]any{"type": "retry", "sessionID": sid, "attempt": 2, "error": map[string]any{"type": typ, "message": "retrying"}})
+		_ = enc.Encode(map[string]any{"type": "error", "sessionID": sid, "error": map[string]any{"type": typ, "message": "fake failure: " + typ}})
+		return 1
+	}
+	if name := d["OLDERROR"]; name != "" {
 		status, _ := strconv.Atoi(d["STATUS"])
 		_ = enc.Encode(map[string]any{"type": "error", "sessionID": sid, "error": map[string]any{
 			"name": name, "data": map[string]any{"message": "fake failure: " + name, "statusCode": status}}})
@@ -211,6 +220,9 @@ func run(args []string) int {
 		} else {
 			answer += " | " + name + "=unset"
 		}
+	}
+	if _, ok := d["MAX_STEPS"]; ok {
+		answer = "**Maximum steps for this agent have been reached — I was unable to complete the task.**"
 	}
 	emit("text", map[string]any{"type": "text", "text": answer})
 	emit("step_finish", map[string]any{"type": "step-finish", "reason": "stop", "cost": 0.0005, "tokens": tokens()})
