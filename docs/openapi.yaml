@@ -77,25 +77,16 @@ paths:
             schema:
               $ref: '#/components/schemas/CreateSessionRequest'
             examples:
-              readonly:
-                summary: Read-only question in the general project
+              claude_readonly:
+                summary: Claude - read-only question
                 value:
                   provider: claude
                   model: sonnet
                   project: general
                   permission_profile: readonly
                   prompt: Say hello and remember the code BLUE-472.
-              browser:
-                summary: Browser task with a one-hour timeout
-                value:
-                  provider: claude
-                  model: opus
-                  project: general
-                  permission_profile: browser
-                  prompt: Read the status on my dashboard.
-                  timeout_seconds: 3600
-              effort:
-                summary: Hard problem with high effort
+              claude_effort:
+                summary: Claude - code change with high effort
                 value:
                   provider: claude
                   model: opus
@@ -103,8 +94,22 @@ paths:
                   permission_profile: development
                   effort: high
                   prompt: Find why the integration tests are flaky and fix it.
-              opencode:
-                summary: Same kind of question through opencode
+              claude_browser:
+                summary: Claude - browser task in your Chrome, one-hour timeout
+                description: |
+                  Uses the Claude in Chrome extension in your own Chrome
+                  (needs `providers.claude.browser_enabled`). The tabs the job
+                  opened are closed when it ends.
+                value:
+                  provider: claude
+                  model: opus
+                  project: general
+                  permission_profile: browser
+                  effort: medium
+                  prompt: Read the status on my dashboard.
+                  timeout_seconds: 3600
+              opencode_readonly:
+                summary: opencode - read-only question on an Ollama Cloud model
                 value:
                   provider: opencode
                   model: ollama-cloud/glm-5.3
@@ -112,8 +117,30 @@ paths:
                   permission_profile: readonly
                   effort: low
                   prompt: Summarize the README in three bullet points.
+              opencode_effort:
+                summary: opencode - code change with high effort
+                value:
+                  provider: opencode
+                  model: ollama-cloud/deepseek-v4.1-flash
+                  project: general
+                  permission_profile: development
+                  effort: high
+                  prompt: Add a unit test for the date parser and run make test.
+              opencode_browser:
+                summary: opencode - browser task in a separate headless Chrome
+                description: |
+                  Uses chrome-devtools-mcp, which starts its own headless
+                  Chrome with a throwaway profile (not your Chrome) and exits
+                  with the job (needs `providers.opencode.browser_enabled`).
+                value:
+                  provider: opencode
+                  model: ollama-cloud/glm-5.3
+                  project: general
+                  permission_profile: browser
+                  prompt: Open https://example.com and tell me the page title and the text of its link.
+                  timeout_seconds: 600
               minimal:
-                summary: Only a prompt; everything else uses defaults
+                summary: Only a prompt; everything else uses server defaults
                 value:
                   prompt: List the files in this project.
       responses:
@@ -127,12 +154,23 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/JobEnvelope'
-              example:
-                session_id: 6f1c1f0e-8a7e-4b8b-9b44-1d2f0c9e7a10
-                job_id: 0b6f0d39-2c41-4a43-9a0e-2f5c3d7e8b21
-                status: queued
-                provider: claude
-                model: sonnet
+              examples:
+                claude:
+                  summary: Claude session queued
+                  value:
+                    session_id: 6f1c1f0e-8a7e-4b8b-9b44-1d2f0c9e7a10
+                    job_id: 0b6f0d39-2c41-4a43-9a0e-2f5c3d7e8b21
+                    status: queued
+                    provider: claude
+                    model: sonnet
+                opencode:
+                  summary: opencode session queued
+                  value:
+                    session_id: 3a9e2b7c-5d14-4f0e-8c61-7b2d9e4f1a03
+                    job_id: c81d4e2a-9f37-4b65-a0d8-5e6f7a8b9c10
+                    status: queued
+                    provider: opencode
+                    model: ollama-cloud/glm-5.3
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -155,8 +193,8 @@ paths:
       summary: Queue a follow-up prompt in an existing session
       description: |
         Adds another prompt to the conversation. It runs after any earlier
-        jobs of the same session and resumes the same Claude session, so the
-        agent remembers what was said before. The session's settings are
+        jobs of the same session and resumes the same provider session
+        (Claude Code or opencode), so the agent remembers what was said before. The session's settings are
         inherited. Supports `Idempotency-Key` like `POST /sessions`.
       parameters:
         - $ref: '#/components/parameters/SessionId'
