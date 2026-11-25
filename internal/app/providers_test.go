@@ -138,9 +138,16 @@ func TestOpencodeProfileWithoutPolicyRejected(t *testing.T) {
 	prof := cfg.PermissionProfiles["development"]
 	prof.OpencodeConfig = ""
 	cfg.PermissionProfiles["development"] = prof
+	if got := cfg.ProfilesMissingPolicy()["opencode"]; len(got) != 1 || got[0] != "development" {
+		t.Fatalf("missing policy: %v", got)
+	}
 	e := startEnv(t, cfg)
-	if r := e.createOpencode("x", map[string]any{"permission_profile": "development"}); r.code != 400 || errCode(r) != "PROFILE_NOT_SUPPORTED" {
+	r := e.createOpencode("x", map[string]any{"permission_profile": "development"})
+	if r.code != 400 || errCode(r) != "PROFILE_NOT_SUPPORTED" {
 		t.Fatalf("%d %v", r.code, r.body)
+	}
+	if msg := str(r.body["error"].(map[string]any)["message"]); !strings.Contains(msg, "permission_profiles.development.opencode_config") {
+		t.Fatalf("message does not name the missing key: %s", msg)
 	}
 }
 

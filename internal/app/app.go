@@ -83,6 +83,10 @@ func BuildAPI(cfg *config.Config, token string, log *slog.Logger) (*API, error) 
 	}
 	a.Scheduler = job.New(store, exec, cfg, log)
 	mw := auth.NewMiddleware(cfg.Auth, auth.NewVerifier(token), store, log)
+	for prov, names := range cfg.ProfilesMissingPolicy() {
+		log.Warn("permission profiles cannot be used with this provider until they set "+config.PolicyKey(prov),
+			"provider", prov, "profiles", names)
+	}
 	a.Handler = api.New(api.Deps{Config: cfg, Store: store, Scheduler: a.Scheduler, Executor: exec, Auth: mw, Logger: log}).Handler()
 	return a, nil
 }

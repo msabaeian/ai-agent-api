@@ -940,6 +940,29 @@ func (p PermissionProfile) PolicyFile(provider string) string {
 	return ""
 }
 
+// PolicyKey is the profile key holding the policy file for provider:
+// "settings" for claude, "opencode_config" for opencode.
+func PolicyKey(provider string) string {
+	if provider == ProviderOpencode {
+		return "opencode_config"
+	}
+	return "settings"
+}
+
+// ProfilesMissingPolicy lists, per enabled provider, the permission profiles
+// that have no policy file for it and so cannot be used with it.
+func (c *Config) ProfilesMissingPolicy() map[string][]string {
+	out := map[string][]string{}
+	for _, prov := range c.ProviderNames() {
+		for _, name := range sortedKeys(c.PermissionProfiles) {
+			if c.PermissionProfiles[name].PolicyFile(prov) == "" {
+				out[prov] = append(out[prov], name)
+			}
+		}
+	}
+	return out
+}
+
 // ProjectNames returns sorted project names.
 func (c *Config) ProjectNames() []string { return sortedKeys(c.Projects) }
 

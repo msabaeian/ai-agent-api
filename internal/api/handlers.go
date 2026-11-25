@@ -2,11 +2,13 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/msabawellis/go-ai-agent/internal/config"
 	"github.com/msabawellis/go-ai-agent/internal/httpx"
 	"github.com/msabawellis/go-ai-agent/internal/job"
 	"github.com/msabawellis/go-ai-agent/internal/storage"
@@ -156,7 +158,9 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if prof.PolicyFile(req.Provider) == "" {
-		writeErr(w, badRequest("PROFILE_NOT_SUPPORTED", "permission profile is not configured for this provider"))
+		writeErr(w, badRequest("PROFILE_NOT_SUPPORTED", fmt.Sprintf(
+			"permission profile %q has no %s, so it cannot run with provider %s; add permission_profiles.%s.%s to the server config",
+			req.PermissionProfile, config.PolicyKey(req.Provider), req.Provider, req.PermissionProfile, config.PolicyKey(req.Provider))))
 		return
 	}
 	if prof.Browser && !view.Browser {
