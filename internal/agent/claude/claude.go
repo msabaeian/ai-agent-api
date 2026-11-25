@@ -154,6 +154,23 @@ func (p *Provider) Validate(req agent.ExecutionRequest) (settings string, code s
 	return prof.Settings, "", nil
 }
 
+func (p *Provider) argOptions(settings string, tools []string) ArgOptions {
+	return OptionsFromConfig(p.cfg, settings, tools)
+}
+
+// OptionsFromConfig builds argument options from adapter configuration.
+func OptionsFromConfig(cfg config.ClaudeConfig, settings string, tools []string) ArgOptions {
+	return ArgOptions{
+		PermissionMode:  cfg.PermissionMode,
+		SettingsPath:    settings,
+		UseNoChromeFlag: *cfg.UseNoChromeFlag,
+		SettingSources:  *cfg.SettingSources,
+		StrictMCPConfig: *cfg.StrictMCPConfig,
+		Bare:            cfg.Bare,
+		Tools:           tools,
+	}
+}
+
 // Execute implements agent.Provider.
 func (p *Provider) Execute(ctx context.Context, req agent.ExecutionRequest, obs agent.Observer) (agent.ExecutionResult, error) {
 	start := time.Now()
@@ -161,7 +178,7 @@ func (p *Provider) Execute(ctx context.Context, req agent.ExecutionRequest, obs 
 	if err != nil {
 		return agent.ExecutionResult{ErrorCode: code, ErrorMessage: err.Error()}, nil
 	}
-	args, err := BuildArgs(req, ArgOptions{PermissionMode: p.cfg.PermissionMode, SettingsPath: settings, UseNoChromeFlag: *p.cfg.UseNoChromeFlag})
+	args, err := BuildArgs(req, p.argOptions(settings, p.profiles[req.PermissionProfile].Tools))
 	if err != nil {
 		return agent.ExecutionResult{ErrorCode: agent.ErrInternal, ErrorMessage: err.Error()}, nil
 	}
@@ -309,11 +326,14 @@ type CheckResult struct {
 	Version         string
 	MissingRequired []string
 	MissingOptional []string
+	// Hidden lists flags passed although --help does not document them.
+	Hidden []string
 }
 
 // CheckCLI runs `claude --version` and `claude --help` and reports flags the
-// adapter uses that the installed CLI does not document.
-func CheckCLI(ctx context.Context, executable string) (CheckResult, error) {
+// adapter uses that the installed CLI does not document. optional lists the
+// configuration-dependent flags in use (see FlagsInUse).
+func CheckCLI(ctx context.Context, executable string, optional []string) (CheckResult, error) {
 	var r CheckResult
 	exe, err := exec.LookPath(executable)
 	if err != nil {
@@ -332,12 +352,13 @@ func CheckCLI(ctx context.Context, executable string) (CheckResult, error) {
 		return r, fmt.Errorf("claude --help failed: %w", err)
 	}
 	h := string(help)
+	r.Hidden = HiddenFlags
 	for _, f := range RequiredFlags {
 		if !strings.Contains(h, f) {
 			r.MissingRequired = append(r.MissingRequired, f)
 		}
 	}
-	for _, f := range OptionalFlags {
+	for _, f := range optional {
 		if !strings.Contains(h, f) {
 			r.MissingOptional = append(r.MissingOptional, f)
 		}

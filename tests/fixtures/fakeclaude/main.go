@@ -63,6 +63,8 @@ type opts struct {
 	settings                string
 	maxTurns                int
 	chrome, noChrome        bool
+	settingSources, tools   string
+	strictMCP, bare         bool
 }
 
 func parse(args []string) (opts, error) {
@@ -99,6 +101,14 @@ func parse(args []string) (opts, error) {
 			if err == nil {
 				o.maxTurns, err = strconv.Atoi(v)
 			}
+		case "--setting-sources":
+			o.settingSources, err = next(&i)
+		case "--tools":
+			o.tools, err = next(&i)
+		case "--strict-mcp-config":
+			o.strictMCP = true
+		case "--bare":
+			o.bare = true
 		case "--chrome":
 			o.chrome = true
 		case "--no-chrome":
@@ -181,6 +191,8 @@ func run(args []string) int {
 			_ = os.WriteFile(histPath, nil, 0o600)
 		}
 	}
+	// Like the real CLI, hook events may precede system/init.
+	_ = enc.Encode(map[string]any{"type": "system", "subtype": "hook_started", "hook_event": "SessionStart"})
 	if _, ok := d["NO_INIT"]; !ok {
 		cwd, _ := os.Getwd()
 		_ = enc.Encode(map[string]any{"type": "system", "subtype": "init", "session_id": id, "model": o.model, "cwd": cwd,
@@ -221,8 +233,11 @@ func run(args []string) int {
 		_ = f.Close()
 	}
 
+	// total_cost_usd is a running total for the session, as observed on the
+	// real CLI: 0.0012 per turn here.
+	turns := 1 + strings.Count(string(history), "\n")
 	result := map[string]any{"type": "result", "subtype": "success", "is_error": false, "session_id": id,
-		"duration_ms": 42, "total_cost_usd": 0.0012, "num_turns": 1,
+		"duration_ms": 42, "total_cost_usd": 0.0012 * float64(turns), "num_turns": 1,
 		"usage": map[string]any{"input_tokens": 10, "output_tokens": 20}}
 	switch {
 	case d["ERROR"] != "":
@@ -247,6 +262,12 @@ func run(args []string) int {
 		if o.chrome {
 			answer += " | chrome=on"
 		}
+		if o.tools != "" {
+			answer += " | tools=" + o.tools
+		}
+		if o.settingSources != "" {
+			answer += " | sources=" + o.settingSources
+		}
 		_ = enc.Encode(map[string]any{"type": "assistant", "session_id": id, "message": map[string]any{"content": []map[string]any{{"type": "text", "text": answer}}}})
 		result["result"] = answer
 	}
@@ -266,12 +287,15 @@ Options:
   -p, --print                      Print response and exit
   --output-format <format>         "text", "json", or "stream-json"
   --verbose                        Verbose output
-  --max-turns <n>                  Maximum agentic turns
   --model <model>                  Model alias or name
   --permission-mode <mode>         acceptEdits, bypassPermissions, default, dontAsk, plan
   --settings <file-or-json>        Additional settings file
   --session-id <uuid>              Use a specific session ID
   -r, --resume [sessionId]         Resume a conversation
+  --setting-sources <sources>      Comma-separated setting sources (user, project, local)
+  --strict-mcp-config              Only use MCP servers from --mcp-config
+  --tools <tools...>               Built-in tools available to the model
+  --bare                           Minimal mode
   --chrome                         Enable Claude in Chrome
   --no-chrome                      Disable Claude in Chrome
   -v, --version                    Output the version number

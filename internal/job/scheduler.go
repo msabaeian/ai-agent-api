@@ -252,6 +252,9 @@ func (s *Scheduler) run(ctx context.Context, job *storage.Job, sess *storage.Ses
 	}
 
 	f := classify(res, context.Cause(tctx))
+	if res.CostUSD != nil && s.cfg.Providers.Claude.CostReporting == "cumulative" {
+		f.CostUSD, f.SessionReportedCostUSD = perJobCost(*res.CostUSD, sess.ReportedCostUSD)
+	}
 	confirmMu.Lock()
 	isConfirmed := confirmed
 	confirmMu.Unlock()
@@ -318,6 +321,17 @@ func classify(res agent.ExecutionResult, cause error) storage.Finish {
 		f.Status = storage.StatusFailed
 	}
 	return f
+}
+
+// perJobCost converts a cumulative session total into this job's share. If
+// the total went down (a fresh native session), the whole total is used.
+func perJobCost(total float64, previous *float64) (job *float64, sessionTotal *float64) {
+	t := total
+	j := total
+	if previous != nil && total >= *previous {
+		j = total - *previous
+	}
+	return &j, &t
 }
 
 // PolicyVersion fingerprints a profile's settings file so sessions record

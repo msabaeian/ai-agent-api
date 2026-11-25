@@ -61,15 +61,20 @@ providers:
     default_model: sonnet
     allowed_models: [opus, sonnet, haiku]
     browser_enabled: false
+    # Keep your own user-level hooks, plugins, MCP servers and memory out of server runs.
+    setting_sources: project,local
+    strict_mcp_config: true
 projects:
   general: $DATA/workspace/general
 permission_profiles:
   readonly:
     settings: $ROOT/configs/permissions/readonly.json
     browser: false
+    tools: [Read, Glob, Grep]
   development:
     settings: $ROOT/configs/permissions/development.json
     browser: false
+    tools: [Read, Glob, Grep, Edit, Write, Bash]
   browser:
     settings: $ROOT/configs/permissions/browser.json
     browser: true
@@ -103,9 +108,11 @@ cleanup() {
   trap - INT TERM EXIT
   for pid in "${pids[@]}"; do kill -TERM "$pid" 2>/dev/null || true; done
   wait 2>/dev/null || true
-  [[ -n "${SOCK_DIR:-}" ]] && rm -rf -- "$SOCK_DIR"
+  if [[ -n "${SOCK_DIR:-}" ]]; then rm -rf -- "$SOCK_DIR"; fi
+  return 0
 }
-trap cleanup INT TERM EXIT
+trap 'cleanup; exit 0' INT TERM
+trap cleanup EXIT
 
 # The worker never needs the API token.
 env -u AGENT_API_TOKEN "$BIN" worker --config "$CONFIG" --log-format text &

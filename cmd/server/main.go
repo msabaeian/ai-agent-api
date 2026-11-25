@@ -202,20 +202,30 @@ func openStore(c common) (*storage.Store, error) {
 func checkCLI(out io.Writer, cfg *config.Config) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	r, err := claude.CheckCLI(ctx, cfg.Providers.Claude.Executable)
+	browser := false
+	var tools []string
+	for _, prof := range cfg.PermissionProfiles {
+		browser = browser || (prof.Browser && cfg.Providers.Claude.BrowserEnabled)
+		if len(prof.Tools) > 0 {
+			tools = prof.Tools
+		}
+	}
+	r, err := claude.CheckCLI(ctx, cfg.Providers.Claude.Executable, claude.FlagsInUse(claude.OptionsFromConfig(cfg.Providers.Claude, "x", tools), browser))
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "claude: %s\nversion: %s\n", r.Executable, r.Version)
 	for _, f := range r.MissingOptional {
-		fmt.Fprintf(out, "warning: optional flag %s not found in --help\n", f)
+		fmt.Fprintf(out, "missing: configured flag %s not found in --help\n", f)
 	}
-	if len(r.MissingRequired) > 0 {
-		for _, f := range r.MissingRequired {
-			fmt.Fprintf(out, "missing: %s not found in --help\n", f)
-		}
-		fmt.Fprintln(out, "note: some flags (for example --max-turns) may work even if --help does not list them; verify with a real run")
-		return errors.New("installed claude CLI may be incompatible")
+	for _, f := range r.Hidden {
+		fmt.Fprintf(out, "note: %s is passed but not listed in --help (confirmed working on CLI 2.1.325)\n", f)
+	}
+	for _, f := range r.MissingRequired {
+		fmt.Fprintf(out, "missing: %s not found in --help\n", f)
+	}
+	if len(r.MissingRequired) > 0 || len(r.MissingOptional) > 0 {
+		return errors.New("installed claude CLI may be incompatible with this configuration")
 	}
 	fmt.Fprintln(out, "all flags used by the adapter appear in --help")
 	return nil

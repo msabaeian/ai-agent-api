@@ -11,6 +11,7 @@ the provider interface (`internal/agent`) leaves room for Codex and others.
 
 - API reference: [`docs/openapi.yaml`](docs/openapi.yaml) (OpenAPI 3.1, with examples)
 - Design: the V1 plan this implements (sections referenced below)
+- Verified on macOS with Claude Code 2.1.325; see [CLI flag status](#cli-flag-status)
 
 ## Contents
 
@@ -23,7 +24,7 @@ the provider interface (`internal/agent`) leaves room for Codex and others.
 - [Production deployment](#production-deployment) (Ubuntu and macOS)
 - [Recovery procedures](#recovery-procedures)
 - [Development](#development)
-- [Unverified CLI flags](#unverified-cli-flags)
+- [CLI flag status](#cli-flag-status)
 - [Limitations](#limitations)
 
 ## Quick start
@@ -286,20 +287,35 @@ deploy/linux/, deploy/macos/, deploy/Caddyfile
 docs/openapi.yaml
 ```
 
-## Unverified CLI flags
+## CLI flag status
 
-These were written from the plan and public docs and have **not** yet been
-checked against a real Claude Code installation. `agent-server check-cli`
-compares them with `claude --help`:
+Checked on macOS with Claude Code **2.1.325** (`make test`, `make lint` and the
+acceptance flow all passed with the real CLI):
 
-`-p`, `--session-id`, `--resume`, `--model`, `--output-format stream-json`,
-`--verbose`, `--max-turns`, `--permission-mode dontAsk`, `--settings`,
-`--chrome`, `--no-chrome`.
+| Flag | Status |
+|---|---|
+| `-p`, `--session-id`, `--resume`, `--model`, `--output-format stream-json`, `--verbose`, `--permission-mode dontAsk`, `--settings`, `--no-chrome` | Confirmed in real runs |
+| `--max-turns` | Confirmed working, but **not listed in `--help`**; `check-cli` notes it instead of failing |
+| `--setting-sources`, `--strict-mcp-config`, `--tools`, `--bare` | Listed in `--help`; isolation behaviour being verified |
+| `--chrome` | Listed in `--help`; needs the Chrome extension setup to test |
 
-`--max-turns` may work even if `--help` does not list it. If `--no-chrome`
-is rejected, set `providers.claude.use_no_chrome_flag: false`. The plan's
-optional `--permission-prompts none` is not used. `--continue` and
-`--dangerously-skip-permissions` are never used.
+Observed stream-json behaviour the adapter handles: hook events
+(`system/hook_started`, `system/hook_response`) can arrive **before**
+`system/init`, and `total_cost_usd` is a **running total** for the native
+session, so the server stores the difference as each job's `cost_usd`
+(`providers.claude.cost_reporting`). `--continue` and
+`--dangerously-skip-permissions` are never used. `agent-server check-cli`
+compares the flags in use with `claude --help` after every CLI update.
+
+### Isolating server runs from the execution account
+
+Without isolation, a run inherits the account's user-level setup: SessionStart
+hooks, auto-memory, plugins, MCP servers and skills, plus tools such as Task,
+Skill or CronCreate that a deny list does not cover. The defaults pass
+`--setting-sources project,local` and `--strict-mcp-config`, and each profile's
+`tools:` list is passed as `--tools`, so the agent only sees the tools you
+list. Use a dedicated execution account with a minimal `~/.claude` setup in
+production as well.
 
 ## Limitations
 

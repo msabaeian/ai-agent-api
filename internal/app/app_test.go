@@ -170,6 +170,11 @@ func TestEndToEndSessionAndResume(t *testing.T) {
 	if !strings.Contains(str(res.body["answer"]), "BLUE-472") || !strings.Contains(str(res.body["answer"]), "Earlier in this session") {
 		t.Fatalf("resume answer: %v", res.body["answer"])
 	}
+	// The fake CLI reports a running session total (0.0024 after two turns);
+	// the job's cost must be its own share.
+	if c := res.body["usage"].(map[string]any)["cost_usd"].(float64); c < 0.00119 || c > 0.00121 {
+		t.Fatalf("per-job cost on resume = %v", c)
+	}
 }
 
 func TestValidationAndErrors(t *testing.T) {

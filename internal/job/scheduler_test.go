@@ -7,6 +7,22 @@ import (
 	"github.com/msabawellis/go-ai-agent/internal/storage"
 )
 
+func TestPerJobCost(t *testing.T) {
+	prev := 0.10
+	j, s := perJobCost(0.25, &prev)
+	if *s != 0.25 || *j < 0.1499 || *j > 0.1501 {
+		t.Fatalf("delta: %v %v", *j, *s)
+	}
+	j, _ = perJobCost(0.05, &prev) // total reset
+	if *j != 0.05 {
+		t.Fatal(*j)
+	}
+	j, _ = perJobCost(0.07, nil)
+	if *j != 0.07 {
+		t.Fatal(*j)
+	}
+}
+
 func TestClassifyTerminalState(t *testing.T) {
 	cases := []struct {
 		res   agent.ExecutionResult

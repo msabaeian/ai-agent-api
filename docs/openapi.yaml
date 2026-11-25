@@ -638,7 +638,7 @@ components:
         output_tokens: { type: [integer, 'null'] }
         cost_usd:
           type: [number, 'null']
-          description: Cost as reported by the CLI.
+          description: This job's cost in USD. The CLI reports a running total per session; the server stores the difference from the previous job.
 
     Provider:
       type: object

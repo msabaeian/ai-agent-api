@@ -112,6 +112,19 @@ type ClaudeConfig struct {
 	ExtraEnv []string `yaml:"extra_env"`
 	// HealthCheckTimeout bounds `claude --version` during readiness checks.
 	HealthCheckTimeout Duration `yaml:"health_check_timeout"`
+	// SettingSources is passed as --setting-sources so server runs do not
+	// load the execution account's user-level hooks, plugins and memory.
+	// Default "project,local". Set to "" to omit the flag.
+	SettingSources *string `yaml:"setting_sources"`
+	// StrictMCPConfig passes --strict-mcp-config (no MCP servers from user or
+	// project configuration). Default true.
+	StrictMCPConfig *bool `yaml:"strict_mcp_config"`
+	// Bare passes --bare for a minimal session. Default false.
+	Bare bool `yaml:"bare"`
+	// CostReporting says how the CLI reports total_cost_usd: "cumulative"
+	// (running total for the native session; observed on CLI 2.1.x) or
+	// "per_turn". Per-job cost is derived accordingly.
+	CostReporting string `yaml:"cost_reporting"`
 }
 
 // PermissionProfile maps a safe client-facing name to a server-owned
@@ -119,6 +132,9 @@ type ClaudeConfig struct {
 type PermissionProfile struct {
 	Settings string `yaml:"settings"`
 	Browser  bool   `yaml:"browser"`
+	// Tools, when set, is passed as --tools to limit the built-in tools the
+	// agent can see at all (stronger than allow/deny rules).
+	Tools []string `yaml:"tools"`
 }
 
 // DefaultsConfig selects values used when a client omits a field.
@@ -297,6 +313,17 @@ func (c *Config) applyDefaults() {
 	if cl.HealthCheckTimeout == 0 {
 		cl.HealthCheckTimeout = Duration(15 * time.Second)
 	}
+	if cl.SettingSources == nil {
+		s := "project,local"
+		cl.SettingSources = &s
+	}
+	if cl.StrictMCPConfig == nil {
+		t := true
+		cl.StrictMCPConfig = &t
+	}
+	if cl.CostReporting == "" {
+		cl.CostReporting = "cumulative"
+	}
 	if c.Defaults.Provider == "" {
 		c.Defaults.Provider = "claude"
 	}
@@ -422,6 +449,18 @@ func (c *Config) Validate() error {
 		if !validIdentifier(cl.PermissionMode) {
 			add("providers.claude.permission_mode is invalid")
 		}
+		if s := *cl.SettingSources; s != "" {
+			for _, part := range strings.Split(s, ",") {
+				switch part {
+				case "user", "project", "local":
+				default:
+					add("providers.claude.setting_sources must be a comma list of user, project, local")
+				}
+			}
+		}
+		if cl.CostReporting != "cumulative" && cl.CostReporting != "per_turn" {
+			add("providers.claude.cost_reporting must be cumulative or per_turn")
+		}
 	}
 
 	if len(c.Projects) == 0 {
@@ -453,6 +492,11 @@ func (c *Config) Validate() error {
 		}
 		if st, err := os.Stat(prof.Settings); err != nil || !st.Mode().IsRegular() {
 			add("permission_profiles.%s.settings must be an existing file", name)
+		}
+		for _, tool := range prof.Tools {
+			if !validToolName(tool) {
+				add("permission_profiles.%s.tools: %q is not a valid tool name", name, tool)
+			}
 		}
 		// A browser profile may exist while providers.claude.browser_enabled
 		// is false; requests for it are then rejected at validation time.
@@ -528,6 +572,21 @@ func validIdentifier(s string) bool {
 	for _, r := range s {
 		switch {
 		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '-', r == '[', r == ']':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// validToolName accepts tool names like Read or mcp__server__tool.
+func validToolName(s string) bool {
+	if s == "" || len(s) > 128 || s[0] == '-' {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '-':
 		default:
 			return false
 		}

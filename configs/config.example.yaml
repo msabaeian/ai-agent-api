@@ -58,8 +58,16 @@ providers:
     max_line_bytes: 4194304
     max_stderr_bytes: 262144
     browser_enabled: true
-    permission_mode: dontAsk          # UNVERIFIED against a real install
-    use_no_chrome_flag: true          # UNVERIFIED; set false if --no-chrome is rejected
+    permission_mode: dontAsk          # confirmed on CLI 2.1.325
+    use_no_chrome_flag: true          # confirmed on CLI 2.1.325
+    # Isolation from the execution account's own setup (user-level hooks,
+    # plugins, MCP servers, skills, memory). Listed in --help on 2.1.325.
+    setting_sources: project,local    # "" omits --setting-sources
+    strict_mcp_config: true           # --strict-mcp-config
+    bare: false                       # --bare (minimal mode); test before enabling
+    # The CLI reports total_cost_usd as a running total for the session
+    # (observed on 2.1.325); per-job cost is the difference.
+    cost_reporting: cumulative        # or per_turn
     extra_env: []                     # e.g. [ANTHROPIC_API_KEY] if not using a login session
     health_check_timeout: 15s
 
@@ -71,9 +79,11 @@ permission_profiles:
   readonly:
     settings: /etc/agent-server/permissions/readonly.json
     browser: false
+    tools: [Read, Glob, Grep]          # --tools: the only built-in tools the agent sees
   development:
     settings: /etc/agent-server/permissions/development.json
     browser: false
+    tools: [Read, Glob, Grep, Edit, Write, Bash]
   browser:
     settings: /etc/agent-server/permissions/browser.json
     browser: true

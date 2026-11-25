@@ -36,6 +36,37 @@ func TestBuildArgsNewAndResume(t *testing.T) {
 	}
 }
 
+func TestBuildArgsIsolationFlags(t *testing.T) {
+	req := agent.ExecutionRequest{NativeSessionID: "abc", Model: "sonnet", MaxTurns: 5}
+	opt := ArgOptions{PermissionMode: "dontAsk", SettingsPath: "/s.json", SettingSources: "project,local", StrictMCPConfig: true, Bare: true, Tools: []string{"Read", "Grep"}}
+	args, err := BuildArgs(req, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(args, " ")
+	for _, want := range []string{"--setting-sources project,local", "--strict-mcp-config", "--bare", "--tools Read,Grep"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %s", want, got)
+		}
+	}
+	opt.Tools = []string{"Read,Bash"}
+	if _, err := BuildArgs(req, opt); err == nil {
+		t.Fatal("comma in tool name accepted")
+	}
+	if fl := FlagsInUse(opt, true); len(fl) != 5 {
+		t.Fatalf("flags in use: %v", fl)
+	}
+}
+
+func TestParserInitAfterHookEvents(t *testing.T) {
+	var s Stream
+	s.Feed([]byte(`{"type":"system","subtype":"hook_started"}`))
+	s.Feed([]byte(`{"type":"system","subtype":"hook_response"}`))
+	if id := s.Feed([]byte(`{"type":"system","subtype":"init","session_id":"later"}`)); id != "later" {
+		t.Fatalf("init after hooks: %q", id)
+	}
+}
+
 func TestBuildArgsRejectsFlagInjection(t *testing.T) {
 	opt := ArgOptions{PermissionMode: "dontAsk", SettingsPath: "/x.json"}
 	for _, req := range []agent.ExecutionRequest{
@@ -210,6 +241,17 @@ func TestValidateFailsClosed(t *testing.T) {
 	}
 }
 
+func TestProfileToolsAndSettingSourcesPassed(t *testing.T) {
+	p, cfg := newProvider(t, testutil.Options{})
+	prof := cfg.PermissionProfiles["readonly"]
+	prof.Tools = []string{"Read", "Glob", "Grep"}
+	cfg.PermissionProfiles["readonly"] = prof
+	res, _ := p.Execute(context.Background(), request(cfg, "hi"), nil)
+	if res.Failed() || !strings.Contains(res.Answer, "tools=Read,Glob,Grep") || !strings.Contains(res.Answer, "sources=project,local") {
+		t.Fatalf("%+v", res)
+	}
+}
+
 func TestBrowserProfilePassesChrome(t *testing.T) {
 	p, cfg := newProvider(t, testutil.Options{BrowserEnabled: true})
 	req := request(cfg, "open the page")
@@ -225,8 +267,10 @@ func TestHealthAndCheckCLI(t *testing.T) {
 	if err := p.Health(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	r, err := CheckCLI(context.Background(), cfg.Providers.Claude.Executable)
-	if err != nil || len(r.MissingRequired) != 0 || len(r.MissingOptional) != 0 {
+	opt := OptionsFromConfig(cfg.Providers.Claude, "x", []string{"Read"})
+	opt.Bare = true
+	r, err := CheckCLI(context.Background(), cfg.Providers.Claude.Executable, FlagsInUse(opt, true))
+	if err != nil || len(r.MissingRequired) != 0 || len(r.MissingOptional) != 0 || len(r.Hidden) != 1 {
 		t.Fatalf("check: %+v %v", r, err)
 	}
 }

@@ -48,8 +48,11 @@ type Session struct {
 	BrowserEnabled    bool
 	Blocked           bool
 	BlockedReason     string
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
+	// ReportedCostUSD is the last cost total the CLI reported for the native
+	// session (used when the CLI reports cumulative cost).
+	ReportedCostUSD *float64
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }
 
 // Job is one prompt executed within a session.
@@ -235,7 +238,7 @@ func (s *Store) AddJob(ctx context.Context, sessionID string, job Job, idem *Ide
 	return Accepted{SessionID: sessionID, JobID: job.ID, Status: StatusQueued}, nil
 }
 
-const sessionCols = `id, provider, COALESCE(native_session_id, ''), native_state, model, project, working_directory, permission_profile, policy_version, browser_enabled, blocked, COALESCE(blocked_reason, ''), created_at, updated_at`
+const sessionCols = `id, provider, COALESCE(native_session_id, ''), native_state, model, project, working_directory, permission_profile, policy_version, browser_enabled, blocked, COALESCE(blocked_reason, ''), reported_cost_usd, created_at, updated_at`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -243,13 +246,17 @@ func scanSession(r scanner) (*Session, error) {
 	var se Session
 	var browser, blocked int
 	var created, updated string
+	var cost sql.NullFloat64
 	err := r.Scan(&se.ID, &se.Provider, &se.NativeSessionID, &se.NativeState, &se.Model, &se.Project, &se.WorkingDirectory,
-		&se.PermissionProfile, &se.PolicyVersion, &browser, &blocked, &se.BlockedReason, &created, &updated)
+		&se.PermissionProfile, &se.PolicyVersion, &browser, &blocked, &se.BlockedReason, &cost, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
+	}
+	if cost.Valid {
+		se.ReportedCostUSD = &cost.Float64
 	}
 	se.BrowserEnabled = browser != 0
 	se.Blocked = blocked != 0
@@ -388,6 +395,8 @@ type Finish struct {
 	DurationMS   *int64
 	// BlockReason, when set, blocks the session in the same transaction.
 	BlockReason string
+	// SessionReportedCostUSD, when set, updates the session's running cost.
+	SessionReportedCostUSD *float64
 }
 
 // FinishJob writes a terminal state if the job is still active. The first
@@ -412,6 +421,12 @@ func (s *Store) FinishJob(ctx context.Context, jobID string, f Finish) (bool, er
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
 		return false, nil
+	}
+	if f.SessionReportedCostUSD != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET reported_cost_usd = ? WHERE id = (SELECT session_id FROM jobs WHERE id = ?)`,
+			*f.SessionReportedCostUSD, jobID); err != nil {
+			return false, err
+		}
 	}
 	if f.BlockReason != "" {
 		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET blocked = 1, blocked_reason = ?, updated_at = ? WHERE id = (SELECT session_id FROM jobs WHERE id = ?)`,
@@ -500,7 +515,7 @@ func (s *Store) ResolveSession(ctx context.Context, id, newNativeID string) erro
 	var res sql.Result
 	var err error
 	if newNativeID != "" {
-		res, err = s.db.ExecContext(ctx, `UPDATE sessions SET blocked = 0, blocked_reason = NULL, native_session_id = ?, native_state = 'reserved', updated_at = ? WHERE id = ?`, newNativeID, s.ts(), id)
+		res, err = s.db.ExecContext(ctx, `UPDATE sessions SET blocked = 0, blocked_reason = NULL, native_session_id = ?, native_state = 'reserved', reported_cost_usd = NULL, updated_at = ? WHERE id = ?`, newNativeID, s.ts(), id)
 	} else {
 		res, err = s.db.ExecContext(ctx, `UPDATE sessions SET blocked = 0, blocked_reason = NULL, updated_at = ? WHERE id = ?`, s.ts(), id)
 	}

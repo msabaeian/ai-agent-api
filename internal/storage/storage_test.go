@@ -38,7 +38,7 @@ func TestMigrationsIdempotent(t *testing.T) {
 			t.Fatal(err)
 		}
 		v, _ := s.SchemaVersion(ctx)
-		if v != 1 {
+		if v != 2 {
 			t.Fatalf("version %d", v)
 		}
 		_ = s.Close()

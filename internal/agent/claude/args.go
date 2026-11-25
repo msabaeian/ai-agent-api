@@ -4,9 +4,15 @@
 // public CLI docs, not checked against a real installation. Run
 // `agent-server check-cli` on the target machine before relying on them:
 //
-//	-p, --session-id, --resume, --model, --output-format stream-json,
-//	--verbose, --max-turns, --permission-mode dontAsk, --settings,
-//	--chrome, --no-chrome
+// Flag status, checked on macOS with Claude Code 2.1.325 (real runs):
+//
+//	confirmed: -p, --session-id, --resume, --model, --output-format
+//	stream-json, --verbose, --max-turns (works but is not listed in --help),
+//	--permission-mode dontAsk, --settings, --no-chrome
+//	listed in --help, not yet exercised by the adapter on a real install:
+//	--chrome, --setting-sources, --strict-mcp-config, --tools, --bare
+//
+// Run `agent-server check-cli` after every CLI update.
 package claude
 
 import (
@@ -22,17 +28,46 @@ type ArgOptions struct {
 	PermissionMode  string
 	SettingsPath    string
 	UseNoChromeFlag bool
+	SettingSources  string
+	StrictMCPConfig bool
+	Bare            bool
+	Tools           []string
 }
 
-// RequiredFlags lists flags the adapter may pass. check-cli verifies each
+// RequiredFlags lists flags every run passes. check-cli verifies each
 // appears in `claude --help`.
 var RequiredFlags = []string{
 	"--print", "--session-id", "--resume", "--model", "--output-format",
-	"--verbose", "--max-turns", "--permission-mode", "--settings",
+	"--verbose", "--permission-mode", "--settings",
 }
 
-// OptionalFlags are used only when a profile needs them.
-var OptionalFlags = []string{"--chrome", "--no-chrome"}
+// HiddenFlags are passed but not listed in `claude --help` (confirmed to
+// work on CLI 2.1.325), so check-cli does not require them in the help text.
+var HiddenFlags = []string{"--max-turns"}
+
+// FlagsInUse returns the optional flags the given options would pass.
+func FlagsInUse(opt ArgOptions, browserProfiles bool) []string {
+	var f []string
+	if browserProfiles {
+		f = append(f, "--chrome")
+	}
+	if opt.UseNoChromeFlag {
+		f = append(f, "--no-chrome")
+	}
+	if opt.SettingSources != "" {
+		f = append(f, "--setting-sources")
+	}
+	if opt.StrictMCPConfig {
+		f = append(f, "--strict-mcp-config")
+	}
+	if opt.Bare {
+		f = append(f, "--bare")
+	}
+	if len(opt.Tools) > 0 {
+		f = append(f, "--tools")
+	}
+	return f
+}
 
 // BuildArgs returns the argument slice (without the executable). The prompt
 // is not included: it is written to stdin.
@@ -63,6 +98,23 @@ func BuildArgs(req agent.ExecutionRequest, opt ArgOptions) ([]string, error) {
 		"--permission-mode", opt.PermissionMode,
 		"--settings", opt.SettingsPath,
 	)
+	if opt.SettingSources != "" {
+		args = append(args, "--setting-sources", opt.SettingSources)
+	}
+	if opt.StrictMCPConfig {
+		args = append(args, "--strict-mcp-config")
+	}
+	if opt.Bare {
+		args = append(args, "--bare")
+	}
+	if len(opt.Tools) > 0 {
+		for _, t := range opt.Tools {
+			if !safeValue(t) || strings.ContainsAny(t, ", ") {
+				return nil, errors.New("unsafe tool name")
+			}
+		}
+		args = append(args, "--tools", strings.Join(opt.Tools, ","))
+	}
 	if req.BrowserEnabled {
 		args = append(args, "--chrome")
 	} else if opt.UseNoChromeFlag {
