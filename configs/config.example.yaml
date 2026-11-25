@@ -1,0 +1,89 @@
+# agent-server configuration (non-secret settings only).
+# Relative paths are resolved against this file's directory; ~/ is expanded.
+# The API token comes from the environment variable named in auth.token_env
+# or from auth.token_file (chmod 600). It is never stored here.
+#
+# Production paths:
+#   Ubuntu: /etc/agent-server/config.yaml, data in /var/lib/agent-server
+#   macOS:  /usr/local/etc/agent-server/config.yaml, data in /usr/local/var/agent-server
+
+server:
+  host: 127.0.0.1          # keep on localhost; put Caddy in front for HTTPS
+  port: 8080
+  max_request_body_bytes: 1048576
+  shutdown_timeout: 30s
+
+auth:
+  token_env: AGENT_API_TOKEN
+  # token_file: /etc/agent-server/token   # alternative to token_env
+  ban_duration: 72h
+  max_failed_attempts: 1                   # wrong token -> immediate ban
+  ban_missing_token: false                 # missing token -> 401 without ban
+  requests_per_minute: 120                 # authenticated, per client IP
+  unauthenticated_requests_per_minute: 30  # before a valid token, per client IP
+  max_tracked_clients: 10000               # bound on in-memory limiter entries
+  trusted_proxies: [127.0.0.1/32, "::1/128"]
+  client_ip_header: X-Forwarded-For
+
+database:
+  path: /var/lib/agent-server/server.db
+  busy_timeout: 5s
+
+workers:
+  concurrency: 2
+  max_queued_jobs: 100
+  default_timeout: 2h
+  maximum_timeout: 6h
+  max_browser_jobs: 1
+  termination_grace: 10s
+  poll_interval: 2s
+  # Unix socket of the separate execution worker. Leave empty to run jobs
+  # inside the API process (single-account local use).
+  # macOS limits socket paths to 103 bytes.
+  socket: /run/agent-server/worker.sock
+  socket_mode: 0660
+  # UIDs allowed to connect to the worker socket (the API account). Empty
+  # means only the worker's own UID.
+  allowed_peer_uids: []
+  state_dir: /var/lib/agent-server/worker-state
+
+providers:
+  claude:
+    enabled: true
+    executable: /home/agent/.local/bin/claude   # macOS: /Users/agent/.local/bin/claude
+    default_model: sonnet
+    allowed_models: [opus, sonnet, haiku]
+    max_turns: 100
+    max_output_bytes: 10485760
+    max_line_bytes: 4194304
+    max_stderr_bytes: 262144
+    browser_enabled: true
+    permission_mode: dontAsk          # UNVERIFIED against a real install
+    use_no_chrome_flag: true          # UNVERIFIED; set false if --no-chrome is rejected
+    extra_env: []                     # e.g. [ANTHROPIC_API_KEY] if not using a login session
+    health_check_timeout: 15s
+
+projects:
+  general: /home/agent/workspace/general
+  backend: /home/agent/workspace/backend
+
+permission_profiles:
+  readonly:
+    settings: /etc/agent-server/permissions/readonly.json
+    browser: false
+  development:
+    settings: /etc/agent-server/permissions/development.json
+    browser: false
+  browser:
+    settings: /etc/agent-server/permissions/browser.json
+    browser: true
+
+defaults:
+  provider: claude
+  project: general
+  permission_profile: readonly   # least privilege when the client omits it
+
+storage:
+  save_raw_output: false
+  raw_output_dir: /var/lib/agent-server/raw
+  idempotency_retention: 24h

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  API service as a LaunchDaemon (/Library/LaunchDaemons), running as agent-api.
+  launchd has no EnvironmentFile: set auth.token_file in the config to a
+  chmod 600 file owned by agent-api instead of using AGENT_API_TOKEN.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.agentserver.api</string>
+  <key>UserName</key><string>agent-api</string>
+  <key>GroupName</key><string>agent-ipc</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/agent-server/bin/agent-server</string>
+    <string>serve</string>
+    <string>--config</string>
+    <string>/usr/local/etc/agent-server/config.yaml</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key>
+  <dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>5</integer>
+  <key>Umask</key><integer>63</integer>
+  <key>StandardOutPath</key><string>/usr/local/var/log/agent-server/api.log</string>
+  <key>StandardErrorPath</key><string>/usr/local/var/log/agent-server/api.log</string>
+</dict>
+</plist>

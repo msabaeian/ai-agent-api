@@ -121,7 +121,7 @@ func (s *Server) recoverer(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if v := recover(); v != nil {
-				if v == http.ErrAbortHandler {
+				if err, ok := v.(error); ok && errors.Is(err, http.ErrAbortHandler) {
 					panic(v)
 				}
 				s.log.Error("panic in handler", "path", r.URL.Path, "panic", v)
@@ -144,7 +144,9 @@ func (e *apiError) Error() string { return e.message }
 
 func badRequest(code, msg string) *apiError { return &apiError{http.StatusBadRequest, code, msg} }
 
-func writeErr(w http.ResponseWriter, err *apiError) { httpx.WriteError(w, err.status, err.code, err.message) }
+func writeErr(w http.ResponseWriter, err *apiError) {
+	httpx.WriteError(w, err.status, err.code, err.message)
+}
 
 // decodeJSON enforces content type, size cap, a strict schema and a single
 // JSON object.
@@ -267,4 +269,3 @@ func storeErr(err error) *apiError {
 	}
 	return &apiError{http.StatusInternalServerError, "INTERNAL_ERROR", "internal error"}
 }
-

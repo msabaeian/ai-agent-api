@@ -1,0 +1,19 @@
+# Execution worker (systemd *user* unit) for the graphical desktop account
+# that owns Claude Code and Chrome. Install to ~/.config/systemd/user/.
+# It must not receive the API token.
+[Unit]
+Description=Agent execution worker (Claude Code CLI)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/opt/agent-server/bin/agent-server worker --config /etc/agent-server/config.yaml
+Restart=on-failure
+RestartSec=5
+# Terminates agent CLI process groups on stop; Chrome is not a child.
+KillMode=control-group
+TimeoutStopSec=30
+UMask=0077
+
+[Install]
+WantedBy=graphical-session.target

@@ -46,17 +46,17 @@ type ServerConfig struct {
 
 // AuthConfig controls bearer-token authentication, bans and rate limits.
 type AuthConfig struct {
-	TokenEnv                    string   `yaml:"token_env"`
-	TokenFile                   string   `yaml:"token_file"`
-	BanDuration                 Duration `yaml:"ban_duration"`
-	MaxFailedAttempts           int      `yaml:"max_failed_attempts"`
-	BanMissingToken             bool     `yaml:"ban_missing_token"`
-	RequestsPerMinute           int      `yaml:"requests_per_minute"`
-	UnauthenticatedPerMinute    int      `yaml:"unauthenticated_requests_per_minute"`
-	MaxTrackedClients           int      `yaml:"max_tracked_clients"`
-	TrustedProxies              []string `yaml:"trusted_proxies"`
-	ClientIPHeader              string   `yaml:"client_ip_header"`
-	trustedPrefixes             []netip.Prefix
+	TokenEnv                 string   `yaml:"token_env"`
+	TokenFile                string   `yaml:"token_file"`
+	BanDuration              Duration `yaml:"ban_duration"`
+	MaxFailedAttempts        int      `yaml:"max_failed_attempts"`
+	BanMissingToken          bool     `yaml:"ban_missing_token"`
+	RequestsPerMinute        int      `yaml:"requests_per_minute"`
+	UnauthenticatedPerMinute int      `yaml:"unauthenticated_requests_per_minute"`
+	MaxTrackedClients        int      `yaml:"max_tracked_clients"`
+	TrustedProxies           []string `yaml:"trusted_proxies"`
+	ClientIPHeader           string   `yaml:"client_ip_header"`
+	trustedPrefixes          []netip.Prefix
 }
 
 // DatabaseConfig controls SQLite.

@@ -1,0 +1,4 @@
+# /etc/tmpfiles.d/agent-server.conf
+# Shared socket directory: owned by the worker user, group agent-ipc, setgid
+# so the socket inherits the group the API account belongs to.
+d /run/agent-server 2770 agent agent-ipc -

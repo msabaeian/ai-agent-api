@@ -1,0 +1,761 @@
+openapi: 3.1.0
+info:
+  title: Go Agent Server API
+  version: 1.0.0
+  summary: Run the Claude Code CLI through a small, private REST API.
+  description: |
+    The Go agent server runs prompts through the Claude Code CLI installed on
+    the host (Ubuntu Desktop or macOS) and lets you collect the answer later.
+
+    **How it works, in plain words**
+
+    1. `POST /sessions` starts a conversation and queues its first prompt.
+       You get back a `session_id` and a `job_id` right away (HTTP 202).
+    2. Poll `GET /jobs/{id}` every 3 to 5 seconds until the status is
+       terminal (`completed`, `failed`, `cancelled`, `timed_out` or
+       `interrupted`).
+    3. Read the answer from `GET /jobs/{id}/result`.
+    4. Send follow-ups with `POST /sessions/{id}/messages`. Claude resumes the
+       same native session, so it remembers the earlier conversation.
+
+    Jobs keep running if your HTTP client disconnects. Only one job per
+    session runs at a time, in the order you sent them.
+
+    **Authentication.** Every route except `GET /health` needs
+    `Authorization: Bearer <token>`. A wrong token bans the client IP for 72
+    hours by default (403 afterwards, even with the right token). A missing
+    token returns 401 without a ban.
+
+    **Errors** always look like `{"error":{"code":"...","message":"..."}}`.
+  license:
+    name: Proprietary
+servers:
+  - url: http://127.0.0.1:8080
+    description: Local development (make dev)
+  - url: https://agent.example.com
+    description: Behind Caddy with HTTPS
+security:
+  - bearerAuth: []
+tags:
+  - name: Sessions
+    description: Start conversations and send follow-up prompts.
+  - name: Jobs
+    description: Poll job state, read results and cancel work.
+  - name: Discovery
+    description: List the providers, models, projects and permission profiles the server allows.
+  - name: Health
+    description: Liveness and readiness checks.
+
+paths:
+  /sessions:
+    post:
+      tags: [Sessions]
+      operationId: createSession
+      summary: Start a conversation and queue its first prompt
+      description: |
+        Creates a session and its first job in one atomic step and returns
+        immediately with HTTP 202. Omitted fields use server defaults; the
+        default permission profile is the least privileged one. The
+        session's provider, model, project and permission profile cannot be
+        changed later.
+
+        Send an `Idempotency-Key` header to make retries safe: the same key
+        with the same body returns the original IDs, and the same key with a
+        different body returns 409. Keys are kept for 24 hours by default.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSessionRequest'
+            examples:
+              readonly:
+                summary: Read-only question in the general project
+                value:
+                  provider: claude
+                  model: sonnet
+                  project: general
+                  permission_profile: readonly
+                  prompt: Say hello and remember the code BLUE-472.
+              browser:
+                summary: Browser task with a one-hour timeout
+                value:
+                  provider: claude
+                  model: opus
+                  project: general
+                  permission_profile: browser
+                  prompt: Read the status on my dashboard.
+                  timeout_seconds: 3600
+              minimal:
+                summary: Only a prompt; everything else uses defaults
+                value:
+                  prompt: List the files in this project.
+      responses:
+        '202':
+          description: Accepted. The job is queued.
+          headers:
+            Idempotent-Replayed:
+              description: Present with value `true` when this response replays an earlier request with the same Idempotency-Key.
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobEnvelope'
+              example:
+                session_id: 6f1c1f0e-8a7e-4b8b-9b44-1d2f0c9e7a10
+                job_id: 0b6f0d39-2c41-4a43-9a0e-2f5c3d7e8b21
+                status: queued
+                provider: claude
+                model: sonnet
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: Idempotency-Key reused with a different body.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example:
+                error: { code: IDEMPOTENCY_CONFLICT, message: Idempotency-Key was already used with a different request }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ProviderUnavailable' }
+
+  /sessions/{id}/messages:
+    post:
+      tags: [Sessions]
+      operationId: sendMessage
+      summary: Queue a follow-up prompt in an existing session
+      description: |
+        Adds another prompt to the conversation. It runs after any earlier
+        jobs of the same session and resumes the same Claude session, so the
+        agent remembers what was said before. The session's settings are
+        inherited. Supports `Idempotency-Key` like `POST /sessions`.
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageRequest'
+            example:
+              prompt: What was the code?
+      responses:
+        '202':
+          description: Accepted. The follow-up job is queued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobEnvelope' }
+              example:
+                session_id: 6f1c1f0e-8a7e-4b8b-9b44-1d2f0c9e7a10
+                job_id: 9d2a4c55-7b1e-4f0e-8c3d-5a6b7c8d9e01
+                status: queued
+                provider: claude
+                model: sonnet
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: |
+            The session is blocked (an earlier job was interrupted or its
+            native session could not be confirmed, so an operator must
+            resolve it), its permission profile was removed, or the
+            Idempotency-Key was reused with a different body.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                blocked:
+                  value:
+                    error: { code: SESSION_BLOCKED, message: session is blocked pending operator resolution }
+                revoked:
+                  value:
+                    error: { code: PROFILE_REVOKED, message: "the session's permission profile is no longer available" }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ProviderUnavailable' }
+
+  /sessions/{id}:
+    get:
+      tags: [Sessions]
+      operationId: getSession
+      summary: Look up one session
+      description: |
+        Returns the settings and state of a session you already know the ID
+        of. There is deliberately no endpoint that lists sessions.
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: Session metadata.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+              example:
+                session_id: 6f1c1f0e-8a7e-4b8b-9b44-1d2f0c9e7a10
+                provider: claude
+                model: sonnet
+                project: general
+                permission_profile: readonly
+                browser_enabled: false
+                native_session: confirmed
+                blocked: false
+                blocked_reason: null
+                created_at: '2026-11-25T10:15:40.123456789Z'
+                updated_at: '2026-11-25T10:15:44.987654321Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /jobs/{id}:
+    get:
+      tags: [Jobs]
+      operationId: getJob
+      summary: Poll a job's state
+      description: |
+        Returns the job's status and timestamps. Poll every 3 to 5 seconds
+        and back off on errors. When the status is terminal, fetch
+        `/jobs/{id}/result`.
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+      responses:
+        '200':
+          description: Current job state.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+              examples:
+                running:
+                  value:
+                    job_id: 0b6f0d39-2c41-4a43-9a0e-2f5c3d7e8b21
+                    session_id: 6f1c1f0e-8a7e-4b8b-9b44-1d2f0c9e7a10
+                    sequence: 1
+                    status: running
+                    created_at: '2026-11-25T10:15:40.123456789Z'
+                    started_at: '2026-11-25T10:15:40.200000000Z'
+                    finished_at: null
+                completed:
+                  value:
+                    job_id: 0b6f0d39-2c41-4a43-9a0e-2f5c3d7e8b21
+                    session_id: 6f1c1f0e-8a7e-4b8b-9b44-1d2f0c9e7a10
+                    sequence: 1
+                    status: completed
+                    created_at: '2026-11-25T10:15:40.123456789Z'
+                    started_at: '2026-11-25T10:15:40.200000000Z'
+                    finished_at: '2026-11-25T10:15:44.900000000Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /jobs/{id}/result:
+    get:
+      tags: [Jobs]
+      operationId: getJobResult
+      summary: Get the final result of a finished job
+      description: |
+        Returns the answer, the error (if any), token usage, cost and
+        duration. Metrics the CLI did not report are `null`. Returns 409
+        `JOB_NOT_FINISHED` while the job is still queued or running.
+
+        A completed job means Claude reported success. For browser tasks it
+        does not prove the external action happened; it is the agent's own
+        report.
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+      responses:
+        '200':
+          description: Final job outcome.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobResult' }
+              examples:
+                completed:
+                  value:
+                    job_id: 0b6f0d39-2c41-4a43-9a0e-2f5c3d7e8b21
+                    session_id: 6f1c1f0e-8a7e-4b8b-9b44-1d2f0c9e7a10
+                    status: completed
+                    answer: Hello! I'll remember the code BLUE-472.
+                    error: null
+                    usage: { input_tokens: 1520, output_tokens: 24, cost_usd: 0.0061 }
+                    duration_ms: 4310
+                    finished_at: '2026-11-25T10:15:44.900000000Z'
+                failed:
+                  value:
+                    job_id: 1c7e2a40-5b3d-4e6f-8a9b-0c1d2e3f4a5b
+                    session_id: 6f1c1f0e-8a7e-4b8b-9b44-1d2f0c9e7a10
+                    status: failed
+                    answer: null
+                    error: { code: AUTHENTICATION_REQUIRED, message: Invalid API key · Please run /login }
+                    usage: { input_tokens: null, output_tokens: null, cost_usd: null }
+                    duration_ms: 812
+                    finished_at: '2026-11-25T10:20:01.000000000Z'
+                timed_out:
+                  value:
+                    job_id: 2d8f3b51-6c4e-4f70-9bac-1d2e3f4a5b6c
+                    session_id: 6f1c1f0e-8a7e-4b8b-9b44-1d2f0c9e7a10
+                    status: timed_out
+                    answer: null
+                    error: { code: EXECUTION_TIMEOUT, message: execution exceeded the job timeout }
+                    usage: { input_tokens: null, output_tokens: null, cost_usd: null }
+                    duration_ms: null
+                    finished_at: '2026-11-25T11:15:40.000000000Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The job has not finished yet.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example:
+                error: { code: JOB_NOT_FINISHED, message: 'job is running; poll GET /jobs/{id} until it finishes' }
+
+  /jobs/{id}/cancel:
+    post:
+      tags: [Jobs]
+      operationId: cancelJob
+      summary: Cancel a queued or running job
+      description: |
+        A queued job is cancelled immediately (200). A running job moves to
+        `cancelling` while the agent's processes get SIGTERM, then SIGKILL
+        after a grace period (202); poll until it is `cancelled`. Cancelling
+        a job that already finished changes nothing and returns 200. If the
+        job finished just before the cancel took effect, the finished state
+        wins. No request body is needed.
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+      responses:
+        '200':
+          description: The job is in a terminal state (already finished, or a queued job that was just cancelled).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+              example:
+                job_id: 9d2a4c55-7b1e-4f0e-8c3d-5a6b7c8d9e01
+                session_id: 6f1c1f0e-8a7e-4b8b-9b44-1d2f0c9e7a10
+                sequence: 2
+                status: cancelled
+                created_at: '2026-11-25T10:16:00.000000000Z'
+                started_at: null
+                finished_at: '2026-11-25T10:16:02.000000000Z'
+        '202':
+          description: Termination is in progress.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+              example:
+                job_id: 0b6f0d39-2c41-4a43-9a0e-2f5c3d7e8b21
+                session_id: 6f1c1f0e-8a7e-4b8b-9b44-1d2f0c9e7a10
+                sequence: 1
+                status: cancelling
+                created_at: '2026-11-25T10:15:40.123456789Z'
+                started_at: '2026-11-25T10:15:40.200000000Z'
+                finished_at: null
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /providers:
+    get:
+      tags: [Discovery]
+      operationId: listProviders
+      summary: List enabled agent providers and their models
+      description: Shows which providers are enabled (only `claude` in V1), the models clients may pick, and what each provider supports.
+      responses:
+        '200':
+          description: Enabled providers.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [providers]
+                properties:
+                  providers:
+                    type: array
+                    items: { $ref: '#/components/schemas/Provider' }
+              example:
+                providers:
+                  - name: claude
+                    default_model: sonnet
+                    models: [opus, sonnet, haiku]
+                    capabilities: { resume: true, model_selection: true, browser_control: true, usage_reporting: true }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /permission-profiles:
+    get:
+      tags: [Discovery]
+      operationId: listPermissionProfiles
+      summary: List permission profiles and projects
+      description: |
+        Shows the safe profile names clients may choose (for example
+        `readonly`, `development`, `browser`) and the project names. The
+        server owns what each profile allows; clients never send tool rules
+        or file paths.
+      responses:
+        '200':
+          description: Profiles and projects.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [permission_profiles, projects]
+                properties:
+                  permission_profiles:
+                    type: array
+                    items: { $ref: '#/components/schemas/PermissionProfile' }
+                  projects:
+                    type: array
+                    items: { type: string }
+              example:
+                permission_profiles:
+                  - { name: browser, browser: true, available: true, default: false }
+                  - { name: development, browser: false, available: true, default: false }
+                  - { name: readonly, browser: false, available: true, default: true }
+                projects: [backend, general]
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /health:
+    get:
+      tags: [Health]
+      operationId: health
+      summary: Liveness check (no authentication)
+      description: Returns 200 when the HTTP server is up. It does not check the database or Claude, and needs no token.
+      security: []
+      responses:
+        '200':
+          description: The server is running.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, enum: [ok] }
+              example: { status: ok }
+
+  /ready:
+    get:
+      tags: [Health]
+      operationId: ready
+      summary: Readiness check (authenticated)
+      description: Checks the database and that the Claude CLI (or the execution worker) responds. Returns 503 if either is unavailable.
+      responses:
+        '200':
+          description: Ready to accept work.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Readiness' }
+              example:
+                status: ready
+                checks: { database: ok, provider.claude: ok }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503':
+          description: Not ready.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Readiness' }
+              example:
+                status: not_ready
+                checks: { database: ok, provider.claude: unavailable }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: 'Static API token, generated with `openssl rand -hex 32`. A wrong token bans the client IP.'
+
+  parameters:
+    SessionId:
+      name: id
+      in: path
+      required: true
+      description: Session ID returned by POST /sessions.
+      schema: { type: string, format: uuid }
+    JobId:
+      name: id
+      in: path
+      required: true
+      description: Job ID returned when the prompt was queued.
+      schema: { type: string, format: uuid }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Client-chosen unique key (printable ASCII, at most 200 characters) that makes retries return the original job.
+      schema: { type: string, maxLength: 200 }
+      example: 7b0c2c3e-retry-1
+
+  schemas:
+    CreateSessionRequest:
+      type: object
+      additionalProperties: false
+      required: [prompt]
+      properties:
+        provider:
+          type: string
+          description: Agent provider. Only `claude` in V1. Defaults to the server default.
+          example: claude
+        model:
+          type: string
+          description: Model alias allowed by the server (see GET /providers). Defaults to the provider's default model.
+          example: sonnet
+        project:
+          type: string
+          description: Project name configured on the server (see GET /permission-profiles). Selects the workspace directory.
+          example: general
+        permission_profile:
+          type: string
+          description: Server-defined permission profile. Defaults to the least privileged profile.
+          example: readonly
+        prompt:
+          type: string
+          minLength: 1
+          description: The prompt. Must not be blank.
+          example: Say hello and remember the code BLUE-472.
+        timeout_seconds:
+          type: integer
+          minimum: 1
+          description: Job timeout. Defaults to 7200 (2 hours); the server maximum is 21600 (6 hours) by default.
+          example: 3600
+
+    MessageRequest:
+      type: object
+      additionalProperties: false
+      required: [prompt]
+      properties:
+        prompt:
+          type: string
+          minLength: 1
+          example: Now summarize the differences.
+        timeout_seconds:
+          type: integer
+          minimum: 1
+          example: 1800
+
+    JobEnvelope:
+      type: object
+      required: [session_id, job_id, status, provider, model]
+      properties:
+        session_id: { type: string, format: uuid }
+        job_id: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/JobStatus' }
+        provider: { type: string }
+        model: { type: string }
+
+    JobStatus:
+      type: string
+      description: |
+        `queued` waiting for a worker; `running` executing; `cancelling`
+        termination in progress; `completed` finished successfully; `failed`
+        finished with an error; `cancelled` stopped by request; `timed_out`
+        exceeded its timeout; `interrupted` the server restarted or shut
+        down mid-run (never retried automatically; the session is blocked
+        until an operator resolves it).
+      enum: [queued, running, cancelling, completed, failed, cancelled, timed_out, interrupted]
+
+    Session:
+      type: object
+      required: [session_id, provider, model, project, permission_profile, browser_enabled, native_session, blocked, created_at, updated_at]
+      properties:
+        session_id: { type: string, format: uuid }
+        provider: { type: string }
+        model: { type: string }
+        project: { type: string }
+        permission_profile: { type: string }
+        browser_enabled: { type: boolean }
+        native_session:
+          type: string
+          enum: [reserved, confirmed]
+          description: '`confirmed` once Claude reported the session, so follow-ups can resume it.'
+        blocked:
+          type: boolean
+          description: True when an operator must resolve the session before more jobs run.
+        blocked_reason: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    Job:
+      type: object
+      required: [job_id, session_id, sequence, status, created_at, started_at, finished_at]
+      properties:
+        job_id: { type: string, format: uuid }
+        session_id: { type: string, format: uuid }
+        sequence:
+          type: integer
+          description: Position of this prompt within its session, starting at 1.
+        status: { $ref: '#/components/schemas/JobStatus' }
+        created_at: { type: string, format: date-time }
+        started_at: { type: [string, 'null'], format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
+
+    JobResult:
+      type: object
+      required: [job_id, session_id, status, answer, error, usage, duration_ms, finished_at]
+      properties:
+        job_id: { type: string, format: uuid }
+        session_id: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/JobStatus' }
+        answer:
+          type: [string, 'null']
+          description: The agent's final answer, or null when the job did not complete.
+        error:
+          oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/JobError'
+        usage: { $ref: '#/components/schemas/Usage' }
+        duration_ms: { type: [integer, 'null'] }
+        finished_at: { type: [string, 'null'], format: date-time }
+
+    JobError:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: Normalized error code.
+          enum: [AUTHENTICATION_REQUIRED, MODEL_UNAVAILABLE, RATE_LIMITED, SESSION_NOT_FOUND, PERMISSION_DENIED, BROWSER_UNAVAILABLE,
+                 USER_ACTION_REQUIRED, EXECUTION_TIMEOUT, OUTPUT_LIMIT_EXCEEDED, INVALID_PROVIDER_OUTPUT, PROCESS_FAILED,
+                 MAX_TURNS_EXCEEDED, CANCELLED, INTERRUPTED, PROFILE_REVOKED, PROVIDER_UNAVAILABLE, INTERNAL_ERROR]
+        message:
+          type: string
+          description: Diagnostic text from the CLI with workspace and home paths removed.
+
+    Usage:
+      type: object
+      required: [input_tokens, output_tokens, cost_usd]
+      properties:
+        input_tokens: { type: [integer, 'null'] }
+        output_tokens: { type: [integer, 'null'] }
+        cost_usd:
+          type: [number, 'null']
+          description: Cost as reported by the CLI.
+
+    Provider:
+      type: object
+      required: [name, default_model, models, capabilities]
+      properties:
+        name: { type: string }
+        default_model: { type: string }
+        models:
+          type: array
+          items: { type: string }
+        capabilities:
+          type: object
+          properties:
+            resume: { type: boolean }
+            model_selection: { type: boolean }
+            browser_control: { type: boolean }
+            usage_reporting: { type: boolean }
+
+    PermissionProfile:
+      type: object
+      required: [name, browser, available, default]
+      properties:
+        name: { type: string }
+        browser:
+          type: boolean
+          description: Whether jobs with this profile use the Claude in Chrome extension.
+        available:
+          type: boolean
+          description: False when the profile needs the browser but browser execution is disabled on the server.
+        default: { type: boolean }
+
+    Readiness:
+      type: object
+      required: [status, checks]
+      properties:
+        status: { type: string, enum: [ready, not_ready] }
+        checks:
+          type: object
+          additionalProperties: { type: string, enum: [ok, unavailable] }
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+
+  responses:
+    BadRequest:
+      description: |
+        Invalid input. Codes: INVALID_REQUEST, INVALID_PROMPT, INVALID_TIMEOUT,
+        INVALID_IDEMPOTENCY_KEY, UNKNOWN_PROVIDER, UNKNOWN_MODEL,
+        UNKNOWN_PROJECT, UNKNOWN_PERMISSION_PROFILE, BROWSER_DISABLED.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            error: { code: UNKNOWN_MODEL, message: model is not allowed for this provider }
+    Unauthorized:
+      description: Missing or invalid bearer token. An invalid token also bans the client IP.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            error: { code: UNAUTHORIZED, message: missing or invalid bearer token }
+    Forbidden:
+      description: The client IP is banned after a failed authentication (72 hours by default).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            error: { code: FORBIDDEN, message: access from this address is blocked }
+    NotFound:
+      description: Unknown ID or route.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            error: { code: NOT_FOUND, message: not found }
+    PayloadTooLarge:
+      description: Request body exceeds the server limit (1 MiB by default).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            error: { code: PAYLOAD_TOO_LARGE, message: request body is too large }
+    UnsupportedMediaType:
+      description: Content-Type is not application/json.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            error: { code: UNSUPPORTED_MEDIA_TYPE, message: Content-Type must be application/json }
+    TooManyRequests:
+      description: Rate limit (RATE_LIMITED) or full job queue (QUEUE_FULL). Retry later.
+      headers:
+        Retry-After:
+          description: Seconds to wait (rate limit only).
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          examples:
+            queue:
+              value:
+                error: { code: QUEUE_FULL, message: the job queue is full; retry later }
+            rate:
+              value:
+                error: { code: RATE_LIMITED, message: too many requests }
+    ProviderUnavailable:
+      description: The provider is disabled, or the Claude CLI or execution worker is not responding.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            error: { code: PROVIDER_UNAVAILABLE, message: provider is not available }

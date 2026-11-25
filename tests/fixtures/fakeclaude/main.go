@@ -175,6 +175,12 @@ func run(args []string) int {
 		return 1
 	}
 
+	// Like the real CLI, a new session exists as soon as it starts.
+	if o.sessionID != "" {
+		if _, ok := d["NO_INIT"]; !ok {
+			_ = os.WriteFile(histPath, nil, 0o600)
+		}
+	}
 	if _, ok := d["NO_INIT"]; !ok {
 		cwd, _ := os.Getwd()
 		_ = enc.Encode(map[string]any{"type": "system", "subtype": "init", "session_id": id, "model": o.model, "cwd": cwd,

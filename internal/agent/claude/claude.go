@@ -40,10 +40,10 @@ type Provider struct {
 	registry *process.Registry
 	denyEnv  map[string]bool
 
-	healthMu   sync.Mutex
-	healthAt   time.Time
-	healthErr  error
-	healthTTL  time.Duration
+	healthMu  sync.Mutex
+	healthAt  time.Time
+	healthErr error
+	healthTTL time.Duration
 }
 
 // New builds the provider from configuration. registry may be nil.

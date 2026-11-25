@@ -1,0 +1,24 @@
+# API service (system unit). Runs as agent-api, owns the token and SQLite.
+[Unit]
+Description=Private Agent API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=agent-api
+Group=agent-api
+SupplementaryGroups=agent-ipc
+ExecStart=/opt/agent-server/bin/agent-server serve --config /etc/agent-server/config.yaml
+EnvironmentFile=/etc/agent-server/server.env
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+UMask=0077
+KillMode=control-group
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/agent-server /run/agent-server
+
+[Install]
+WantedBy=multi-user.target

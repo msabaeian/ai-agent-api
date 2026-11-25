@@ -1,0 +1,6 @@
+# Caddy terminates HTTPS and forwards to the localhost-only API.
+# Replace the domain; expose only 443/80. Never expose the Go port,
+# worker socket, database or Chrome.
+agent.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
