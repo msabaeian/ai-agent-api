@@ -260,3 +260,82 @@ func TestIsolationEnv(t *testing.T) {
 		t.Fatalf("database dir: %v", err)
 	}
 }
+
+func TestBrowserProfileDirAndSerialization(t *testing.T) {
+	p, cfg := newProvider(t, testutil.Options{})
+	if want := filepath.Join(cfg.Workers.StateDir, "opencode-chrome-profile"); p.browserProfile != want {
+		t.Fatalf("default profile dir %q, want %q", p.browserProfile, want)
+	}
+	p.browserProfile = filepath.Join(t.TempDir(), `chrome "profile"`)
+	pol := filepath.Join(t.TempDir(), "visible.json")
+	if err := os.WriteFile(pol, []byte(`{"mcp":{"b":{"type":"local","command":["mcp","--userDataDir={agent:browser_profile_dir}"]}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prof := cfg.PermissionProfiles["readonly"]
+	prof.OpencodeConfig = pol
+	cfg.PermissionProfiles["readonly"] = prof
+
+	type run struct {
+		start, end time.Time
+		res        agent.ExecutionResult
+		id         string
+	}
+	runs := make([]run, 2)
+	done := make(chan int)
+	for i := range runs {
+		go func(i int) {
+			req := request(cfg, "FAKE_SLEEP=400ms browse")
+			runs[i].id = req.SessionID
+			runs[i].start = time.Now()
+			runs[i].res, _ = p.Execute(context.Background(), req, nil)
+			runs[i].end = time.Now()
+			done <- i
+		}(i)
+	}
+	<-done
+	<-done
+	for _, r := range runs {
+		if r.res.Failed() {
+			t.Fatalf("job failed: %+v", r.res)
+		}
+	}
+	first, second := runs[0], runs[1]
+	if second.end.Before(first.end) {
+		first, second = second, first
+	}
+	if second.end.Sub(first.start) < 800*time.Millisecond {
+		t.Fatalf("browser jobs overlapped: %v", second.end.Sub(first.start))
+	}
+	b, err := os.ReadFile(stateFile(first.res.NativeSessionID, ".config"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c struct {
+		MCP map[string]struct{ Command []string } `json:"mcp"`
+	}
+	if err := json.Unmarshal(b, &c); err != nil {
+		t.Fatalf("config not JSON after substitution: %v", err)
+	}
+	if got := c.MCP["b"].Command[1]; got != "--userDataDir="+p.browserProfile {
+		t.Fatalf("userDataDir arg %q", got)
+	}
+	if st, err := os.Stat(p.browserProfile); err != nil || !st.IsDir() {
+		t.Fatalf("profile dir not created: %v", err)
+	}
+
+	// A wait that outlives the job's timeout fails as a timeout.
+	unlock, err := lockFile(context.Background(), p.browserProfile+".lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	req := request(cfg, "browse")
+	req.Timeout = 300 * time.Millisecond
+	if res, _ := p.Execute(context.Background(), req, nil); res.ErrorCode != agent.ErrExecutionTimeout {
+		t.Fatalf("locked profile: %+v", res)
+	}
+
+	if _, _, err := WithBrowserProfile(`{"x":"{agent:browser_profile_dir}"}`, ""); err == nil {
+		t.Fatal("token without a directory accepted")
+	}
+}

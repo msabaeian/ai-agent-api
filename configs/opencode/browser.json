@@ -6,8 +6,7 @@
         "npx",
         "-y",
         "chrome-devtools-mcp@1.14.0",
-        "--isolated",
-        "--headless"
+        "--userDataDir={agent:browser_profile_dir}"
       ],
       "enabled": true,
       "environment": {

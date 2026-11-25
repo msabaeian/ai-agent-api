@@ -93,6 +93,11 @@ func BuildArgs(req agent.ExecutionRequest, opt ArgOptions) ([]string, error) {
 // base config (for example provider definitions), the profile's config on
 // top of it, and server-controlled keys forced last. Sharing and
 // auto-update are always off, and the agent's step limit is set.
+// BrowserProfileToken in a profile's opencode config (typically the browser
+// MCP server's --userDataDir argument) is replaced with the server's
+// dedicated browser profile directory (providers.opencode.browser_profile_dir).
+const BrowserProfileToken = "{agent:browser_profile_dir}"
+
 func ConfigContent(baseFile, profileFile, agentName string, maxSteps int) (string, error) {
 	cfg := map[string]any{}
 	for _, f := range []string{baseFile, profileFile} {
@@ -132,4 +137,21 @@ func merge(dst, src map[string]any) {
 // safeValue rejects empty values and anything that could be read as a flag.
 func safeValue(s string) bool {
 	return s != "" && !strings.HasPrefix(s, "-") && !strings.ContainsAny(s, "\x00\n\r")
+}
+
+// WithBrowserProfile replaces BrowserProfileToken in content (JSON) with dir.
+// It reports whether the token was present, so the caller can serialize
+// jobs that share the profile.
+func WithBrowserProfile(content, dir string) (string, bool, error) {
+	if !strings.Contains(content, BrowserProfileToken) {
+		return content, false, nil
+	}
+	if dir == "" {
+		return "", true, errors.New("opencode config uses " + BrowserProfileToken + " but no browser profile directory is configured")
+	}
+	quoted, err := json.Marshal(dir)
+	if err != nil {
+		return "", true, err
+	}
+	return strings.ReplaceAll(content, BrowserProfileToken, string(quoted[1:len(quoted)-1])), true, nil
 }

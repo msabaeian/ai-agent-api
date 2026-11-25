@@ -1,0 +1,44 @@
+{
+  "mcp": {
+    "chrome-devtools": {
+      "type": "local",
+      "command": [
+        "npx",
+        "-y",
+        "chrome-devtools-mcp@1.14.0",
+        "--isolated",
+        "--headless"
+      ],
+      "enabled": true,
+      "environment": {
+        "CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS": "1"
+      },
+      "timeout": 60000
+    }
+  },
+  "permission": {
+    "read": "deny",
+    "glob": "deny",
+    "grep": "deny",
+    "lsp": "deny",
+    "todowrite": "allow",
+    "edit": "deny",
+    "bash": "deny",
+    "task": "deny",
+    "skill": "deny",
+    "webfetch": "deny",
+    "websearch": "deny",
+    "question": "deny",
+    "external_directory": "deny",
+    "doom_loop": "deny",
+    "execute": "deny",
+    "automation": "deny"
+  },
+  "tools": {
+    "automation_*": false,
+    "opencode_*": false,
+    "execute": false,
+    "generate_*": false,
+    "skill": false
+  }
+}

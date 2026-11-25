@@ -30,6 +30,9 @@ install: build ## Install the binary to $(PREFIX)/bin (never touches config or s
 install-service: ## Install systemd (Linux) or launchd (macOS) service files; explicit, needs sudo
 	./scripts/install-service.sh
 
+setup-browser: ## Check Chrome/Node, fetch chrome-devtools-mcp, create the opencode Chrome profile (asks before installing)
+	./scripts/setup-browser.sh
+
 dev: build ## Run API and worker locally on 127.0.0.1 (FAKE_CLAUDE=1 uses the fake CLI)
 	CONFIG="$(CONFIG)" ./scripts/dev.sh
 

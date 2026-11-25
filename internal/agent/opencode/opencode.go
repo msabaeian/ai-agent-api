@@ -33,6 +33,9 @@ type Provider struct {
 	denyEnv    map[string]bool
 	configHome string
 	database   string
+	// browserProfile is the dedicated Chrome profile directory that
+	// replaces BrowserProfileToken in profile configs.
+	browserProfile string
 
 	healthMu  sync.Mutex
 	healthAt  time.Time
@@ -56,6 +59,10 @@ func New(cfg *config.Config, registry *process.Registry) *Provider {
 	}
 	if *p.cfg.IsolateUserConfig {
 		p.configHome = filepath.Join(base, "opencode-config-home")
+	}
+	p.browserProfile = p.cfg.BrowserProfileDir
+	if p.browserProfile == "" {
+		p.browserProfile = filepath.Join(base, "opencode-chrome-profile")
 	}
 	if db := p.cfg.Database; db != "" && db != "shared" {
 		p.database = db
@@ -130,6 +137,10 @@ func (p *Provider) Execute(ctx context.Context, req agent.ExecutionRequest, obs 
 	if err != nil {
 		return agent.ExecutionResult{ErrorCode: agent.ErrProfileRevoked, ErrorMessage: err.Error()}, nil
 	}
+	content, sharedProfile, err := WithBrowserProfile(content, p.browserProfile)
+	if err != nil {
+		return agent.ExecutionResult{ErrorCode: agent.ErrBrowserUnavailable, ErrorMessage: err.Error()}, nil
+	}
 	exe, err := exec.LookPath(p.cfg.Executable)
 	if err != nil {
 		return agent.ExecutionResult{ErrorCode: agent.ErrProviderUnavailable, ErrorMessage: "opencode executable not found"}, nil
@@ -146,6 +157,25 @@ func (p *Provider) Execute(ctx context.Context, req agent.ExecutionRequest, obs 
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, req.Timeout)
 		defer cancel()
+	}
+	if sharedProfile {
+		// One Chrome per profile directory: wait for other browser jobs
+		// (in any process) that use the same profile.
+		if err := os.MkdirAll(p.browserProfile, 0o700); err != nil {
+			return agent.ExecutionResult{ErrorCode: agent.ErrBrowserUnavailable, ErrorMessage: "cannot create the browser profile directory"}, nil
+		}
+		unlock, err := lockFile(ctx, p.browserProfile+".lock")
+		if err != nil {
+			code := agent.ErrBrowserUnavailable
+			switch {
+			case errors.Is(ctx.Err(), context.DeadlineExceeded):
+				code = agent.ErrExecutionTimeout
+			case errors.Is(ctx.Err(), context.Canceled):
+				code = agent.ErrCancelled
+			}
+			return agent.ExecutionResult{ErrorCode: code, ErrorMessage: "waiting for another browser job: " + err.Error()}, nil
+		}
+		defer unlock()
 	}
 	raw := cliutil.OpenRaw(req.RawOutputPath)
 	if raw != nil {

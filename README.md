@@ -117,7 +117,7 @@ retained for `storage.idempotency_retention` (24h default) and then purged.
 | Native session | Server picks the UUID (`--session-id`), resumes with `--resume` | opencode reports `ses_…` on its first event; resumes with `--session` |
 | Effort | `--effort low\|medium\|high\|xhigh\|max` | Model variant: `--model provider/model#high` |
 | Permissions | Profile `claudecode_config` file (`--settings`, `dontAsk`) | Profile `opencode_config` JSON (`permission` rules) merged via `OPENCODE_CONFIG_CONTENT` |
-| Browser | Claude in Chrome extension (`--chrome`) in your Chrome, tabs closed after the job | chrome-devtools-mcp starts a separate headless Chrome with a throwaway profile; it exits with the job, so no tabs stay open |
+| Browser | Claude in Chrome extension (`--chrome`) in your Chrome, tabs closed after the job | chrome-devtools-mcp starts a visible Chrome on a dedicated agent profile (or headless with a throwaway profile); it exits with the job, so no tabs stay open |
 | Cost | Running session total; the server stores the per-job difference | Sum of each step's cost in the run |
 
 **Effort.** `POST /sessions` takes an optional `"effort"`. It applies to every
@@ -177,21 +177,45 @@ What the adapter does, based on real runs with opencode 2.4.1:
 **Browser with opencode.** opencode cannot use the Claude in Chrome
 extension. `configs/opencode/browser.json` starts
 [chrome-devtools-mcp](https://developer.chrome.com/docs/devtools/agents/get-started/configuration)
-with `--isolated --headless` for each job. That is a separate Chrome with a
-throwaway profile, not your own Chrome: it does not see your tabs or
-sign-ins, it is driven over a pipe (no debugging port), and it exits with the
-job, so its tabs cannot stay open. Remove `--headless` to watch it. It needs
-Node.js and Chrome. The version is pinned (1.14.0, tested on macOS with
-glm-5.3 and deepseek-v4.1-flash: the job opened a page, read it and closed
-it; the temp profile was deleted and no process or port was left behind).
-The first job downloads it with npx. The agent can run JavaScript in the
-page (`evaluate_script`); add `--javascriptEvaluation=false` to the command to
-turn that off. chrome-devtools-mcp can instead attach to your own
-Chrome (`--autoConnect`), but that mode is not shipped: it would act in your
-real tabs and accounts. Config validation rejects an opencode browser profile
-without an `mcp` server, and any MCP argument that would put Chrome's
-debugging port on a non-loopback address (`--remote-debugging-address`, or a
-`--browserUrl`/`--wsEndpoint` to another host).
+(pinned to 1.14.0) for each job with a **visible Chrome on a dedicated agent
+profile** (`providers.opencode.browser_profile_dir`, default
+`<workers.state_dir>/opencode-chrome-profile`):
+
+- It is not your own Chrome profile: it does not see your tabs, history or
+  sign-ins. Cookies, consent choices and sign-ins made in it persist between
+  jobs, which helps with sites that block fresh headless browsers.
+- It is driven over a pipe (no debugging port) and exits with the job, so its
+  tabs cannot stay open. A window appears on the desktop while a job runs.
+- One Chrome can use a profile at a time, so jobs using it run one after
+  another (a waiting job counts against its timeout).
+- `configs/opencode/browser-headless.json` keeps the earlier mode
+  (`--isolated --headless`: a throwaway profile per job, no window) for
+  machines without a desktop session.
+- The agent can run JavaScript in the page (`evaluate_script`); add
+  `--javascriptEvaluation=false` to the command to turn that off.
+
+chrome-devtools-mcp can also attach to your own Chrome (`--autoConnect`), but
+that mode is not shipped: it would act in your real tabs and accounts. Config
+validation rejects an opencode browser profile without an `mcp` server, and
+any MCP argument that would put Chrome's debugging port on a non-loopback
+address (`--remote-debugging-address`, or a `--browserUrl`/`--wsEndpoint` to
+another host).
+
+**Setting up the browser on another machine** (macOS or Ubuntu Desktop):
+
+```sh
+make setup-browser            # or: scripts/setup-browser.sh --profile-dir DIR
+scripts/setup-browser.sh --sign-in   # open the agent profile to accept cookie banners / sign in
+```
+
+The script checks Chrome and Node.js (and offers to install them, asking
+first), downloads the pinned chrome-devtools-mcp into the npx cache, creates
+the profile directory (mode 0700), and prints the Claude in Chrome extension
+steps for the claude provider. It is safe to run again and changes nothing
+global without asking. Then set `providers.opencode.browser_enabled: true`
+(and `providers.claude.browser_enabled: true` for Claude), and point the
+`browser` profile's `opencode_config` at `configs/opencode/browser.json`.
+Close the `--sign-in` window before running browser jobs.
 
 ## Configuration
 

@@ -222,11 +222,22 @@ providers:
     # Allow browser profiles. opencode cannot use the Claude in Chrome
     # extension; it drives a browser through the MCP server that the
     # profile's opencode_config defines. configs/opencode/browser.json runs
-    # chrome-devtools-mcp 1.14.0 (pinned) with --isolated --headless: a separate Chrome with
-    # a throwaway profile (none of your tabs or sign-ins), controlled over a
-    # pipe rather than a network port, that exits with the job, so its tabs
-    # never stay open. Needs Node.js (npx) and Chrome. Default: false
+    # chrome-devtools-mcp 1.14.0 (pinned) with a visible Chrome on the
+    # dedicated profile below (not your own Chrome profile), which passes
+    # more sites' bot checks than a headless browser. It is controlled over
+    # a pipe, not a network port, and exits with the job, so its tabs never
+    # stay open. configs/opencode/browser-headless.json is the alternative
+    # for machines without a desktop session: headless, with a throwaway
+    # profile each job. Needs Node.js (npx) and Chrome; run
+    # scripts/setup-browser.sh (make setup-browser). Default: false
     browser_enabled: false
+    # Chrome profile directory for browser profiles whose opencode_config
+    # contains {agent:browser_profile_dir} (browser.json does). Cookies,
+    # consent choices and sign-ins persist between jobs, and jobs that use
+    # it run one at a time (later ones wait, within their timeout). Sign in
+    # to sites with `scripts/setup-browser.sh --sign-in`. Never point this at
+    # your own Chrome profile. Default: <workers.state_dir>/opencode-chrome-profile
+    # browser_profile_dir: /var/lib/agent-server/opencode-chrome-profile
     # Extra environment variable names passed through, for example
     # [ANTHROPIC_API_KEY, OPENAI_API_KEY]. The API token variable is never
     # passed. Default: []

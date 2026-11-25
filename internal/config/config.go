@@ -151,6 +151,13 @@ type OpencodeConfig struct {
 	// base_config or extra_env API keys. Empty or "shared" (default) uses
 	// opencode's normal database.
 	Database string `yaml:"database"`
+	// BrowserProfileDir is the Chrome profile used by browser profiles whose
+	// opencode config contains {agent:browser_profile_dir} (the shipped
+	// browser.json passes it to chrome-devtools-mcp as --userDataDir). It
+	// keeps cookies and sign-ins between jobs, so jobs using it run one at a
+	// time. Default: opencode-chrome-profile under workers.state_dir (or next
+	// to the server database).
+	BrowserProfileDir string `yaml:"browser_profile_dir"`
 	// BaseConfig is a server-owned opencode JSON config merged under every
 	// profile's opencode_config, typically "provider" definitions such as
 	// Ollama (needed because isolate_user_config hides the global config).
@@ -494,6 +501,9 @@ func (c *Config) resolvePaths(base string) error {
 	c.Auth.TokenFile = resolve(base, c.Auth.TokenFile)
 	// The executable may be a bare name looked up in PATH at execution time.
 	c.Providers.Opencode.BaseConfig = resolve(base, c.Providers.Opencode.BaseConfig)
+	if d := c.Providers.Opencode.BrowserProfileDir; d != "" {
+		c.Providers.Opencode.BrowserProfileDir = resolve(base, d)
+	}
 	if db := c.Providers.Opencode.Database; db != "" && db != "shared" {
 		c.Providers.Opencode.Database = resolve(base, db)
 	}
