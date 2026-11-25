@@ -104,8 +104,12 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 		if r.URL.Path == "/health" && rec.status == http.StatusOK {
 			return
 		}
+		ip := "unknown"
+		if a, err := auth.ClientIP(r, s.cfg.Auth.TrustedProxyPrefixes(), s.cfg.Auth.ClientIPHeader); err == nil {
+			ip = a.String()
+		}
 		s.log.Info("http request", "method", r.Method, "path", redactPath(r.URL.Path), "status", rec.status,
-			"duration", time.Since(start).Round(time.Microsecond), "ip", auth.ClientIPFrom(r.Context()).String())
+			"duration", time.Since(start).Round(time.Microsecond), "ip", ip)
 	})
 }
 
