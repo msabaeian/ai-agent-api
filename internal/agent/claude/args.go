@@ -9,8 +9,9 @@
 //	confirmed: -p, --session-id, --resume, --model, --output-format
 //	stream-json, --verbose, --max-turns (works but is not listed in --help),
 //	--permission-mode dontAsk, --settings, --no-chrome
+//	--setting-sources, --strict-mcp-config, --tools, --chrome
 //	listed in --help, not yet exercised by the adapter on a real install:
-//	--chrome, --setting-sources, --strict-mcp-config, --tools, --bare
+//	--append-system-prompt; --bare needs ANTHROPIC_API_KEY
 //
 // Run `agent-server check-cli` after every CLI update.
 package claude
@@ -32,6 +33,8 @@ type ArgOptions struct {
 	StrictMCPConfig bool
 	Bare            bool
 	Tools           []string
+	// BrowserPrompt is appended to the system prompt of browser jobs.
+	BrowserPrompt string
 }
 
 // RequiredFlags lists flags every run passes. check-cli verifies each
@@ -50,6 +53,9 @@ func FlagsInUse(opt ArgOptions, browserProfiles bool) []string {
 	var f []string
 	if browserProfiles {
 		f = append(f, "--chrome")
+		if opt.BrowserPrompt != "" {
+			f = append(f, "--append-system-prompt")
+		}
 	}
 	if opt.UseNoChromeFlag {
 		f = append(f, "--no-chrome")
@@ -117,6 +123,9 @@ func BuildArgs(req agent.ExecutionRequest, opt ArgOptions) ([]string, error) {
 	}
 	if req.BrowserEnabled {
 		args = append(args, "--chrome")
+		if opt.BrowserPrompt != "" {
+			args = append(args, "--append-system-prompt", opt.BrowserPrompt)
+		}
 	} else if opt.UseNoChromeFlag {
 		args = append(args, "--no-chrome")
 	}

@@ -17,6 +17,11 @@
 //	FAKE_CHILD           spawn a long-lived child holding stdout
 //	FAKE_ENV=NAME        report whether NAME is set
 //	FAKE_STDERR=text     write text to stderr
+//	FAKE_TAB=n           use Chrome tab n (navigate tool call) and leave it open
+//	FAKE_TAB_CLOSE       also close that tab before answering
+//
+// A prompt starting with "Housekeeping step from the server" closes the tab
+// IDs it lists and records them in <state>/<session>.closed.
 //
 // Session history is stored under $FAKE_CLAUDE_STATE (default
 // $HOME/.fake-claude) so --resume can recall earlier prompts.
@@ -63,6 +68,7 @@ type opts struct {
 	settings                string
 	maxTurns                int
 	chrome, noChrome        bool
+	systemPrompt            string
 	settingSources, tools   string
 	strictMCP, bare         bool
 }
@@ -109,6 +115,8 @@ func parse(args []string) (opts, error) {
 			o.strictMCP = true
 		case "--bare":
 			o.bare = true
+		case "--append-system-prompt":
+			o.systemPrompt, err = next(&i)
 		case "--chrome":
 			o.chrome = true
 		case "--no-chrome":
@@ -225,6 +233,24 @@ func run(args []string) int {
 	if _, ok := d["NO_RESULT"]; ok {
 		return 0
 	}
+	if v := d["TAB"]; v != "" {
+		n, _ := strconv.ParseInt(v, 10, 64)
+		chromeCall(enc, "navigate", n, "Navigated tab")
+		if hasKey(d, "TAB_CLOSE") {
+			chromeCall(enc, "tabs_close_mcp", n, "Closed tab")
+		}
+	}
+	if strings.HasPrefix(prompt, "Housekeeping step from the server") {
+		var closed []string
+		if i := strings.Index(prompt, "tabId "); i >= 0 {
+			for _, m := range regexp.MustCompile(`\d+`).FindAllString(strings.SplitN(prompt[i:], ".", 2)[0], -1) {
+				n, _ := strconv.ParseInt(m, 10, 64)
+				chromeCall(enc, "tabs_close_mcp", n, "Closed tab")
+				closed = append(closed, m)
+			}
+		}
+		_ = os.WriteFile(filepath.Join(state, id+".closed"), []byte(strings.Join(closed, ",")), 0o600)
+	}
 
 	// Persist the prompt so resumed sessions can recall it.
 	f, err := os.OpenFile(histPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
@@ -262,6 +288,9 @@ func run(args []string) int {
 		if o.chrome {
 			answer += " | chrome=on"
 		}
+		if o.systemPrompt != "" {
+			answer += " | sysprompt=on"
+		}
 		if o.tools != "" {
 			answer += " | tools=" + o.tools
 		}
@@ -281,6 +310,18 @@ func run(args []string) int {
 
 func hasKey(m map[string]string, k string) bool { _, ok := m[k]; return ok }
 
+var toolSeq int
+
+// chromeCall emits a Claude in Chrome tool_use and its tool_result.
+func chromeCall(enc *json.Encoder, tool string, tab int64, result string) {
+	toolSeq++
+	id := fmt.Sprintf("toolu_fake_%d", toolSeq)
+	_ = enc.Encode(map[string]any{"type": "assistant", "message": map[string]any{"content": []map[string]any{
+		{"type": "tool_use", "id": id, "name": "mcp__claude-in-chrome__" + tool, "input": map[string]any{"tabId": tab}}}}})
+	_ = enc.Encode(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []map[string]any{
+		{"type": "tool_result", "tool_use_id": id, "content": []map[string]any{{"type": "text", "text": fmt.Sprintf("%s %d", result, tab)}}}}}})
+}
+
 const helpText = `Usage: claude [options] [command] [prompt]
 
 Options:
@@ -296,6 +337,7 @@ Options:
   --strict-mcp-config              Only use MCP servers from --mcp-config
   --tools <tools...>               Built-in tools available to the model
   --bare                           Minimal mode
+  --append-system-prompt <prompt>  Append a system prompt to the default system prompt
   --chrome                         Enable Claude in Chrome
   --no-chrome                      Disable Claude in Chrome
   -v, --version                    Output the version number

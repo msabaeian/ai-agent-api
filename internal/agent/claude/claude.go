@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -163,7 +164,12 @@ func (p *Provider) argOptions(settings string, tools []string) ArgOptions {
 
 // OptionsFromConfig builds argument options from adapter configuration.
 func OptionsFromConfig(cfg config.ClaudeConfig, settings string, tools []string) ArgOptions {
+	prompt := DefaultBrowserPrompt
+	if cfg.BrowserSystemPrompt != nil {
+		prompt = *cfg.BrowserSystemPrompt
+	}
 	return ArgOptions{
+		BrowserPrompt:   prompt,
 		PermissionMode:  cfg.PermissionMode,
 		SettingsPath:    settings,
 		UseNoChromeFlag: *cfg.UseNoChromeFlag,
@@ -181,7 +187,8 @@ func (p *Provider) Execute(ctx context.Context, req agent.ExecutionRequest, obs 
 	if err != nil {
 		return agent.ExecutionResult{ErrorCode: code, ErrorMessage: err.Error()}, nil
 	}
-	args, err := BuildArgs(req, p.argOptions(settings, p.profiles[req.PermissionProfile].Tools))
+	opts := p.argOptions(settings, p.profiles[req.PermissionProfile].Tools)
+	args, err := BuildArgs(req, opts)
 	if err != nil {
 		return agent.ExecutionResult{ErrorCode: agent.ErrInternal, ErrorMessage: err.Error()}, nil
 	}
@@ -242,7 +249,80 @@ func (p *Provider) Execute(ctx context.Context, req agent.ExecutionRequest, obs 
 	if out.DurationMS == 0 {
 		out.DurationMS = time.Since(start).Milliseconds()
 	}
+	if req.BrowserEnabled && *p.cfg.BrowserCloseTabs {
+		p.closeLeftoverTabs(ctx, exe, req, opts, &stream, &out)
+	}
 	return out, nil
+}
+
+// closeLeftoverTabs runs a short cleanup turn in the same native session when
+// the agent left tabs open. It only names tabs the job itself used, so the
+// user's other tabs and Chrome itself are never touched. Failures are
+// logged and never change the job's outcome.
+func (p *Provider) closeLeftoverTabs(ctx context.Context, exe string, req agent.ExecutionRequest, opts ArgOptions, s *Stream, out *agent.ExecutionResult) {
+	tabs := s.Tabs.Remaining()
+	if len(tabs) == 0 {
+		return
+	}
+	native := s.InitSessionID
+	if native == "" {
+		return // no confirmed session to resume
+	}
+	log := slog.With("job_id", req.JobID, "tabs", tabs)
+	// Run even after a cancel or timeout, but with a shorter budget then.
+	budget := 90 * time.Second
+	if ctx.Err() != nil {
+		budget = 30 * time.Second
+	}
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budget)
+	defer cancel()
+	creq := req
+	creq.Resume = true
+	creq.NativeSessionID = native
+	creq.MaxTurns = 6
+	opts.BrowserPrompt = "" // already part of the session
+	args, err := BuildArgs(creq, opts)
+	if err != nil {
+		log.Warn("browser tab cleanup skipped", "err", err)
+		return
+	}
+	var cs Stream
+	res, err := process.Run(cctx, process.Spec{
+		Path: exe, Args: args, Dir: req.WorkingDirectory, Env: p.env(), Stdin: []byte(cleanupPrompt(tabs)),
+		MaxStdoutBytes: p.cfg.MaxOutputBytes, MaxLineBytes: p.cfg.MaxLineBytes, MaxStderrBytes: p.cfg.MaxStderrBytes, Grace: p.grace,
+		OnStart: p.registryAdd, OnExit: p.registryRemove,
+	}, func(line []byte) error { cs.Feed(line); return nil })
+	if err != nil || res.ExitCode != 0 || cs.Final == nil || cs.Final.IsError {
+		log.Warn("browser tab cleanup failed", "exit", res.ExitCode, "err", err)
+	}
+	// Account for the cleanup turn's cost.
+	if cs.Final != nil && cs.Final.TotalCostUSD != nil {
+		if p.cfg.CostReporting == "cumulative" || out.CostUSD == nil {
+			out.CostUSD = cs.Final.TotalCostUSD
+		} else {
+			c := *out.CostUSD + *cs.Final.TotalCostUSD
+			out.CostUSD = &c
+		}
+	}
+	closed := 0
+	for _, id := range tabs {
+		if cs.Tabs.closed[id] {
+			closed++
+		}
+	}
+	log.Info("browser tab cleanup", "closed", closed, "requested", len(tabs))
+}
+
+func (p *Provider) registryAdd(pgid int) {
+	if p.registry != nil {
+		p.registry.Add(pgid)
+	}
+}
+
+func (p *Provider) registryRemove(pgid int) {
+	if p.registry != nil {
+		p.registry.Remove(pgid)
+	}
 }
 
 func (p *Provider) buildResult(ctx context.Context, req agent.ExecutionRequest, s *Stream, res process.Result) agent.ExecutionResult {

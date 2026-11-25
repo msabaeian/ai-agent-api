@@ -28,6 +28,8 @@ type Stream struct {
 	Final         *Event
 	Malformed     int
 	Lines         int
+	// Tabs tracks Chrome tabs used and closed during the run.
+	Tabs TabTracker
 	// assistantText keeps the last assistant text as diagnostic context.
 	lastText string
 }
@@ -56,6 +58,9 @@ func (s *Stream) Feed(line []byte) (newSessionID string) {
 		}
 	case "assistant":
 		s.lastText = extractAssistantText(line)
+		s.Tabs.feed(line)
+	case "user":
+		s.Tabs.feed(line)
 	}
 	return ""
 }

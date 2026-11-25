@@ -70,6 +70,8 @@ providers:
     setting_sources: project,local
     strict_mcp_config: true
     disable_auto_memory: true
+    # Browser jobs close the Chrome tabs they used when they finish.
+    browser_close_tabs: true
 projects:
   general: $WORKSPACE
 permission_profiles:

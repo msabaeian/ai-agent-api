@@ -126,6 +126,13 @@ type ClaudeConfig struct {
 	// DisableAutoMemory sets CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 for every run
 	// so the agent neither reads nor writes ~/.claude memory. Default true.
 	DisableAutoMemory *bool `yaml:"disable_auto_memory"`
+	// BrowserCloseTabs makes browser jobs close the Chrome tabs they used:
+	// the agent is told to, and if tabs remain the server runs a short
+	// cleanup turn in the same session. Default true.
+	BrowserCloseTabs *bool `yaml:"browser_close_tabs"`
+	// BrowserSystemPrompt is appended (--append-system-prompt) to browser
+	// jobs. Unset uses the built-in instruction; "" disables it.
+	BrowserSystemPrompt *string `yaml:"browser_system_prompt"`
 	// CostReporting says how the CLI reports total_cost_usd: "cumulative"
 	// (running total for the native session; observed on CLI 2.1.x) or
 	// "per_turn". Per-job cost is derived accordingly.
@@ -325,6 +332,10 @@ func (c *Config) applyDefaults() {
 	if cl.StrictMCPConfig == nil {
 		t := true
 		cl.StrictMCPConfig = &t
+	}
+	if cl.BrowserCloseTabs == nil {
+		t := true
+		cl.BrowserCloseTabs = &t
 	}
 	if cl.DisableAutoMemory == nil {
 		t := true

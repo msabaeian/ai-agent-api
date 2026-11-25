@@ -152,6 +152,18 @@ providers:
     # Set CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 so runs neither read nor write
     # memory under ~/.claude. true or false. Default: true
     disable_auto_memory: true
+    # Close the Chrome tabs a browser job used when it finishes. The agent is
+    # told to close them itself; if any are still open, the server resumes
+    # the session for a short cleanup turn that closes only those tab IDs.
+    # Your other tabs and Chrome itself are never touched. The profile's
+    # settings must allow mcp__claude-in-chrome__tabs_close_mcp.
+    # true or false. Default: true
+    browser_close_tabs: true
+    # Extra instructions appended to browser jobs' system prompt with
+    # --append-system-prompt (work only in your own tabs, close them when
+    # done). Leave unset for the built-in text; "" sends nothing.
+    # Default: built-in text
+    # browser_system_prompt: "..."
     # How the CLI reports total_cost_usd: cumulative (a running total per
     # session, observed on 2.1.325) or per_turn. The job's cost_usd is
     # derived from it. Default: cumulative

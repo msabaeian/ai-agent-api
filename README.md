@@ -131,6 +131,16 @@ Profiles map safe names to server-owned Claude settings files in
 - `development`: adds edits **inside the workspace only** (`Edit(./**)`) and a few vetted Bash commands (tests, git inspection).
 - `browser`: enables `--chrome` and allows only Chrome tools.
 
+Browser jobs close the tabs they used (`providers.claude.browser_close_tabs`,
+on by default). The agent gets an extra system prompt
+(`--append-system-prompt`) telling it to work only in its own tabs and close
+them before answering. The adapter also watches the Chrome tool calls in the
+stream; if any tab the job used is still open at the end, it resumes the same
+session for a short cleanup turn that closes only those tab IDs. The job keeps
+its original answer, and the cleanup turn's cost is added to the job. Your
+other tabs and Chrome itself are never closed. Failures are logged and do not
+fail the job.
+
 Every profile sets `autoMemoryEnabled: false` and
 `permissions.blockReadsOutsideWorkingDirectories: true`, and denies reads of
 `~/.claude`, `~/.ssh` and similar folders. The adapter also sets
@@ -141,7 +151,7 @@ Important caveats from the plan (section 10):
 
 - Allow rules are pre-approvals, **not a sandbox**. Running tests executes repository code. Use trusted projects only.
 - Check inherited user/project settings, hooks and MCP servers on the execution account.
-- The Chrome tool names in `browser.json` are placeholders: replace them with the exact names shown by `/mcp` on the target machine.
+- The Chrome tool names in `browser.json` are the `mcp__claude-in-chrome__*` names observed on CLI 2.1.325. `tabs_close_mcp` must stay allowed for tab cleanup to work.
 - Chrome extension permissions are separate from CLI permissions. Use a dedicated Chrome profile and limited accounts. The extension can reach other authorized tabs.
 - Browser jobs are serialized (`workers.max_browser_jobs: 1`). Approvals, logins and CAPTCHAs make a job fail or time out; there is no approval API in V1.
 
@@ -306,7 +316,8 @@ acceptance flow all passed with the real CLI):
 | `--max-turns` | Confirmed working, but **not listed in `--help`**; `check-cli` notes it instead of failing |
 | `--setting-sources project,local`, `--strict-mcp-config`, `--tools` | Confirmed: removes user hooks, plugins, MCP servers and extra tools (Task, Skill, Cron…) |
 | `--bare` | Works only with `ANTHROPIC_API_KEY`; with a subscription login it fails "Not logged in". Off by default, and config validation enforces the key |
-| `--chrome` | Listed in `--help`; needs the Chrome extension setup to test |
+| `--chrome` | Confirmed in a real browser job on macOS |
+| `--append-system-prompt` | Listed in `--help`; used for browser jobs, not yet checked in a real run (unverified) |
 
 Observed stream-json behaviour the adapter handles: hook events
 (`system/hook_started`, `system/hook_response`) can arrive **before**
