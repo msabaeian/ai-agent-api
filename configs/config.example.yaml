@@ -197,6 +197,21 @@ providers:
     # Required when enabled.
     allowed_models: [ollama-cloud/glm-5.3, ollama-cloud/deepseek-v4.1-flash, ollama-cloud/hy4]
     # opencode agent passed with --agent. Default: build
+    # Built-in agents in opencode 2.4.1 (list them with `opencode debug
+    # agents`; there is no `opencode agent list` command):
+    #   build   - the default agent; uses every tool the permissions allow.
+    #   plan    - read-only planning: file edits denied (except its own plan
+    #             files), shell still allowed.
+    #   general - subagent for multi-step research and tasks; full tools, but
+    #             no questions and no further subagents.
+    #   explore - fast read-only subagent for searching code (shell, grep,
+    #             glob, read, web fetch/search only).
+    # compaction, summary and title are hidden internal agents; don't use them.
+    # opencode runs subagents directly with --agent too, without a warning.
+    # Agents defined in base_config ("agent" key) can also be named here. An
+    # unknown name fails every job with "Agent not found". The profile's
+    # permission rules and tools block are sent whatever the agent, and
+    # max_steps is set on this agent (only tested with build).
     agent: build
     # Maximum tool-use steps per job (the agent's "steps" option). Default: 100
     max_steps: 100

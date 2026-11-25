@@ -115,6 +115,8 @@ type OpencodeConfig struct {
 	DefaultModel  string   `yaml:"default_model"`
 	AllowedModels []string `yaml:"allowed_models"`
 	// Agent is the opencode agent passed with --agent. Default build.
+	// Built-in choices in 2.4.1: build, plan (no edits), general and explore
+	// (subagents run directly); see config.example.yaml.
 	Agent string `yaml:"agent"`
 	// MaxSteps caps the agent's tool-use iterations (agent "steps" option).
 	MaxSteps       int   `yaml:"max_steps"`
