@@ -222,7 +222,7 @@ providers:
     # Allow browser profiles. opencode cannot use the Claude in Chrome
     # extension; it drives a browser through the MCP server that the
     # profile's opencode_config defines. configs/opencode/browser.json runs
-    # chrome-devtools-mcp with --isolated --headless: a separate Chrome with
+    # chrome-devtools-mcp 1.14.0 (pinned) with --isolated --headless: a separate Chrome with
     # a throwaway profile (none of your tabs or sign-ins), controlled over a
     # pipe rather than a network port, that exits with the job, so its tabs
     # never stay open. Needs Node.js (npx) and Chrome. Default: false

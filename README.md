@@ -181,7 +181,12 @@ with `--isolated --headless` for each job. That is a separate Chrome with a
 throwaway profile, not your own Chrome: it does not see your tabs or
 sign-ins, it is driven over a pipe (no debugging port), and it exits with the
 job, so its tabs cannot stay open. Remove `--headless` to watch it. It needs
-Node.js and Chrome. chrome-devtools-mcp can instead attach to your own
+Node.js and Chrome. The version is pinned (1.14.0, tested on macOS with
+glm-5.3 and deepseek-v4.1-flash: the job opened a page, read it and closed
+it; the temp profile was deleted and no process or port was left behind).
+The first job downloads it with npx. The agent can run JavaScript in the
+page (`evaluate_script`); add `--javascriptEvaluation=false` to the command to
+turn that off. chrome-devtools-mcp can instead attach to your own
 Chrome (`--autoConnect`), but that mode is not shipped: it would act in your
 real tabs and accounts. Config validation rejects an opencode browser profile
 without an `mcp` server, and any MCP argument that would put Chrome's
