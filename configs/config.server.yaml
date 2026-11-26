@@ -1,0 +1,44 @@
+server:
+  host: 127.0.0.1
+  port: 18080
+auth:
+  token_env: AGENT_API_TOKEN
+database:
+  path: /home/mo/Desktop/repo/ai-agent-api/.data/server.db
+workers:
+  concurrency: 2
+  socket: /home/mo/Desktop/repo/ai-agent-api/.data/worker.sock
+  socket_mode: 0600
+  state_dir: /home/mo/Desktop/repo/ai-agent-api/.data/worker-state
+providers:
+  claude:
+    enabled: false
+  opencode:
+    enabled: true
+    browser_enabled: true
+    default_model: ollama-cloud/deepseek-v4.1-flash
+    allowed_models: [ollama-cloud/glm-5.3, ollama-cloud/deepseek-v4.1-flash, ollama-cloud/hy4]
+projects:
+  general: /home/mo/.local/share/agent-server-dev/workspace/general
+permission_profiles:
+  readonly:
+    claudecode_config: /home/mo/Desktop/repo/ai-agent-api/configs/claudecode/readonly.json
+    opencode_config: /home/mo/Desktop/repo/ai-agent-api/configs/opencode/readonly.json
+    browser: false
+    tools: [Read, Glob, Grep]
+  development:
+    claudecode_config: /home/mo/Desktop/repo/ai-agent-api/configs/claudecode/development.json
+    opencode_config: /home/mo/Desktop/repo/ai-agent-api/configs/opencode/development.json
+    browser: false
+    tools: [Read, Glob, Grep, Edit, Write, Bash]
+  browser:
+    claudecode_config: /home/mo/Desktop/repo/ai-agent-api/configs/claudecode/browser.json
+    opencode_config: /home/mo/Desktop/repo/ai-agent-api/configs/opencode/browser.json
+    browser: true
+defaults:
+  provider: opencode
+  project: general
+  permission_profile: readonly
+storage:
+  save_raw_output: false
+  raw_output_dir: /home/mo/Desktop/repo/ai-agent-api/.data/raw
