@@ -27,6 +27,13 @@ info:
     token bans the client IP for 72 hours by default (403 afterwards, even
     with the right token). A missing token returns 401 without a ban.
 
+    The public deployment sits behind Cloudflare Access, so every request
+    to it, `GET /health` included, also needs a Cloudflare Access service
+    token in two headers: `CF-Access-Client-Id: <client id>` and
+    `CF-Access-Client-Secret: <client secret>`. Cloudflare checks them
+    before the request reaches this server and rejects requests without
+    them. The local development server does not need them.
+
     **Errors** always look like `{"error":{"code":"...","message":"..."}}`.
   license:
     name: Proprietary
@@ -37,6 +44,8 @@ servers:
     description: Behind Caddy with HTTPS
 security:
   - bearerAuth: []
+    cfAccessClientId: []
+    cfAccessClientSecret: []
 tags:
   - name: Sessions
     description: Start conversations and send follow-up prompts.
@@ -501,8 +510,10 @@ paths:
       tags: [Health]
       operationId: health
       summary: Liveness check (public)
-      description: Returns 200 when the HTTP server is up. It does not check the database or Claude. This is the only route that needs no bearer token; it is not subject to bans or rate limits.
-      security: []
+      description: Returns 200 when the HTTP server is up. It does not check the database or Claude. This is the only route that needs no bearer token; it is not subject to bans or rate limits. Behind Cloudflare Access it still needs the CF-Access-Client-Id and CF-Access-Client-Secret headers.
+      security:
+        - cfAccessClientId: []
+          cfAccessClientSecret: []
       responses:
         '200':
           description: The server is running.
@@ -546,6 +557,16 @@ components:
       type: http
       scheme: bearer
       description: 'Static API token, generated with `openssl rand -hex 32`. A wrong token bans the client IP.'
+    cfAccessClientId:
+      type: apiKey
+      in: header
+      name: CF-Access-Client-Id
+      description: Client ID of a Cloudflare Access service token. Cloudflare checks it at the edge, before the request reaches the server. Needed on every route of the public deployment, not for local development.
+    cfAccessClientSecret:
+      type: apiKey
+      in: header
+      name: CF-Access-Client-Secret
+      description: Client secret of the same Cloudflare Access service token. Send it together with CF-Access-Client-Id.
 
   parameters:
     SessionId:
