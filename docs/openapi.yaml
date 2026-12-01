@@ -22,8 +22,8 @@ info:
     Jobs keep running if your HTTP client disconnects. Only one job per
     session runs at a time, in the order you sent them.
 
-    **Authentication.** Every route, including `GET /health`, needs
-    `Authorization: Bearer <token>`. There are no public routes. A wrong
+    **Authentication.** Every route except `GET /health` needs
+    `Authorization: Bearer <token>`. A wrong
     token bans the client IP for 72 hours by default (403 afterwards, even
     with the right token). A missing token returns 401 without a ban.
 
@@ -500,8 +500,9 @@ paths:
     get:
       tags: [Health]
       operationId: health
-      summary: Liveness check (authenticated)
-      description: Returns 200 when the HTTP server is up. It does not check the database or Claude. Like every other route, it needs the bearer token.
+      summary: Liveness check (public)
+      description: Returns 200 when the HTTP server is up. It does not check the database or Claude. This is the only route that needs no bearer token; it is not subject to bans or rate limits.
+      security: []
       responses:
         '200':
           description: The server is running.
@@ -512,8 +513,6 @@ paths:
                 properties:
                   status: { type: string, enum: [ok] }
               example: { status: ok }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
 
   /ready:
     get:

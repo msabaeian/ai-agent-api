@@ -95,7 +95,7 @@ curl -sS -X POST http://127.0.0.1:8080/jobs/JOB_ID/cancel -H "Authorization: Bea
 | POST | /jobs/{id}/cancel | Cancel (200 if terminal, 202 while terminating) |
 | GET | /providers | Enabled providers and models |
 | GET | /permission-profiles | Profile and project names |
-| GET | /health | Liveness, auth required |
+| GET | /health | Liveness, public (no token) |
 | GET | /ready | Database and CLI/worker readiness, auth required |
 
 Status codes: 400 invalid input, 401 bad/missing token, 403 banned IP, 404

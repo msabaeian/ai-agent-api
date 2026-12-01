@@ -78,7 +78,15 @@ func (s *Server) Handler() http.Handler {
 	})
 	var h http.Handler = mux
 	if s.auth != nil {
-		h = s.auth.Wrap(h)
+		protected := s.auth.Wrap(mux)
+		// /health is a public liveness probe: no token, bans or rate limits.
+		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/health" {
+				mux.ServeHTTP(w, r)
+				return
+			}
+			protected.ServeHTTP(w, r)
+		})
 	}
 	return s.recoverer(s.logRequests(h))
 }

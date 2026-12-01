@@ -45,7 +45,7 @@ auth:
   # Minimum 1. Default: 120
   requests_per_minute: 120
   # Requests per minute per client IP that arrive without a valid token
-  # (every route, /health included, requires the token). Minimum 1. Default: 30
+  # (every route except /health requires the token). Minimum 1. Default: 30
   unauthenticated_requests_per_minute: 30
   # Upper bound on client IPs tracked by the in-memory rate limiters; the
   # least recently seen IP is dropped when full. Default: 10000

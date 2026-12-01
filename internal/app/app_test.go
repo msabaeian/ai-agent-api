@@ -229,8 +229,14 @@ func TestValidationAndErrors(t *testing.T) {
 
 func TestDiscoveryAndHealth(t *testing.T) {
 	e := startEnv(t, testutil.Config(t, testutil.Options{}))
-	if r := e.do("GET", "/health", nil, map[string]string{"Authorization": ""}); r.code != 401 {
-		t.Fatalf("health without token %d", r.code)
+	if r := e.do("GET", "/health", nil, map[string]string{"Authorization": ""}); r.code != 200 || r.body["status"] != "ok" {
+		t.Fatalf("health without token %d %v", r.code, r.body)
+	}
+	if r := e.do("GET", "/health", nil, map[string]string{"Authorization": "Bearer wrong"}); r.code != 200 {
+		t.Fatalf("health with wrong token %d", r.code)
+	}
+	if r := e.do("GET", "/ready", nil, map[string]string{"Authorization": ""}); r.code != 401 {
+		t.Fatalf("ready without token %d", r.code)
 	}
 	if r := e.do("GET", "/health", nil, nil); r.code != 200 || r.body["status"] != "ok" {
 		t.Fatalf("health %d %v", r.code, r.body)
