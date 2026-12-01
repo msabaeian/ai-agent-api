@@ -33,8 +33,8 @@ auth:
   # file must not be readable by group or others (chmod 600). Use this on
   # macOS, where launchd has no EnvironmentFile. Default: unset
   # token_file: /etc/agent-server/token
-  # How long an IP stays banned after failed authentication. Default: 72h
-  ban_duration: 72h
+  # How long an IP stays banned after failed authentication. Default: 10m
+  ban_duration: 10m
   # Wrong-token attempts from one IP before it is banned. Minimum 1.
   # Default: 1 (the first wrong token bans the IP)
   max_failed_attempts: 1

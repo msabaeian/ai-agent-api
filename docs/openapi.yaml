@@ -24,7 +24,7 @@ info:
 
     **Authentication.** Every route except `GET /health` needs
     `Authorization: Bearer <token>`. A wrong
-    token bans the client IP for 72 hours by default (403 afterwards, even
+    token bans the client IP for 10 minutes by default (403 afterwards, even
     with the right token). A missing token returns 401 without a ban.
 
     The public deployment sits behind Cloudflare Access, so every request
@@ -833,7 +833,7 @@ components:
           example:
             error: { code: UNAUTHORIZED, message: missing or invalid bearer token }
     Forbidden:
-      description: The client IP is banned after a failed authentication (72 hours by default).
+      description: The client IP is banned after a failed authentication (10 minutes by default).
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }

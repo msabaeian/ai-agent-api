@@ -48,7 +48,7 @@ func TestDefaultsAndRelativePaths(t *testing.T) {
 	if cfg.Database.Path != filepath.Join(dir, "data", "server.db") {
 		t.Fatalf("db path %s", cfg.Database.Path)
 	}
-	if cfg.Server.Host != "127.0.0.1" || cfg.Workers.Concurrency != 2 || cfg.Auth.BanDuration.D() != 72*time.Hour ||
+	if cfg.Server.Host != "127.0.0.1" || cfg.Workers.Concurrency != 2 || cfg.Auth.BanDuration.D() != 10*time.Minute ||
 		cfg.Workers.MaximumTimeout.D() != 6*time.Hour || cfg.Providers.Claude.MaxTurns != 100 || cfg.Auth.BanMissingToken {
 		t.Fatalf("defaults not applied: %+v", cfg)
 	}

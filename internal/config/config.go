@@ -328,7 +328,7 @@ func (c *Config) applyDefaults() {
 		a.TokenEnv = "AGENT_API_TOKEN"
 	}
 	if a.BanDuration == 0 {
-		a.BanDuration = Duration(72 * time.Hour)
+		a.BanDuration = Duration(10 * time.Minute)
 	}
 	if a.MaxFailedAttempts == 0 {
 		a.MaxFailedAttempts = 1
